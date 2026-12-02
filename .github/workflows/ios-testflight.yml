@@ -133,7 +133,7 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             archive
 
-      - name: Write export options
+      - name: Write export options (export + upload in one step)
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" << EOF2
           <?xml version="1.0" encoding="UTF-8"?>
@@ -141,8 +141,10 @@ jobs:
           <plist version="1.0">
           <dict>
               <key>method</key><string>app-store-connect</string>
+              <key>destination</key><string>upload</string>
               <key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string>
               <key>signingStyle</key><string>manual</string>
+              <key>uploadSymbols</key><true/>
               <key>provisioningProfiles</key>
               <dict>
                   <key>dev.macless.tubwise</key><string>TubWise App Store</string>
@@ -151,29 +153,22 @@ jobs:
           </plist>
           EOF2
 
-      - name: Export .ipa
-        run: |
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/TubWise.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
-
-      - name: Upload to TestFlight
+      # xcodebuild uploads straight to App Store Connect with the API key.
+      # (altool in Xcode 26 returned 401 with the same key that the API
+      # check above proves is valid, so it is no longer used.)
+      - name: Export and upload to TestFlight
         env:
           API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
           API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
           API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_API_PRIVATE_KEY_BASE64 }}
         run: |
-          mkdir -p ~/.appstoreconnect/private_keys
-          echo "$API_PRIVATE_KEY_BASE64" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_${API_KEY_ID}.p8"
-          IPA_PATH=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
-          # altool can exit 0 on a server-side rejection, so check its text too.
-          set +e
-          OUT=$(xcrun altool --upload-app -f "$IPA_PATH" -t ios --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID" 2>&1)
-          CODE=$?
-          set -e
-          echo "$OUT"
-          if [ $CODE -ne 0 ] || echo "$OUT" | grep -qiE "validation failed|this bundle is invalid|nsunderlyingerror|failed to authenticate|not_authorized| ERROR: "; then
-            echo "::error::Upload or validation failed (exit $CODE). See output above."
-            exit 1
-          fi
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${API_KEY_ID}.p8"
+          echo "$API_PRIVATE_KEY_BASE64" | base64 --decode > "$KEY_PATH"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/TubWise.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$API_KEY_ID" \
+            -authenticationKeyIssuerID "$API_ISSUER_ID"
