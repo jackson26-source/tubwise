@@ -1,0 +1,6 @@
+{
+  "appId": "dev.macless.tubwise",
+  "appName": "TubWise",
+  "webDir": "www",
+  "ios": { "contentInset": "never" }
+}
