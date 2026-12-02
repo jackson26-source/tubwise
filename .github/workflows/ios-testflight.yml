@@ -1,0 +1,150 @@
+name: Build and upload TubWise to TestFlight
+
+# Runs on GitHub's macOS runners. No Mac needed.
+# Run it by hand from the Actions tab, or push a version bump to main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['package.json']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Unit tests (water chemistry math)
+        run: node test/chem.test.mjs
+
+      - name: Install JS dependencies
+        run: npm install
+
+      - name: Add + sync the iOS platform
+        run: |
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Apply app icon
+        run: |
+          for f in ios/App/App/Assets.xcassets/AppIcon.appiconset/*.png; do
+            cp AppIcon/icon-1024.png "$f"
+          done
+
+      - name: Configure Xcode project (bundle ID, signing, version)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          gem install xcodeproj --no-document
+          ruby scripts/configure_ios_project.rb
+
+      - name: CocoaPods
+        working-directory: ios/App
+        run: pod install
+
+      - name: Import signing certificate + provisioning profile
+        env:
+          CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISION_PROFILE_BASE64 }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          echo "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | sed 's/"//g')
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$APP_PROFILE_BASE64" | base64 --decode > "$HOME/Library/MobileDevice/Provisioning Profiles/app.mobileprovision"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+          security cms -D -i "$HOME/Library/MobileDevice/Provisioning Profiles/app.mobileprovision" > "$RUNNER_TEMP/app_profile.plist" 2>/dev/null || echo "FAILED TO DECODE app.mobileprovision"
+
+      - name: Validate signing setup
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          P="$RUNNER_TEMP/app_profile.plist"
+          if [ ! -s "$P" ]; then echo "::error::IOS_APP_PROVISION_PROFILE_BASE64 is not a valid base64 .mobileprovision"; exit 1; fi
+          TEAM=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$P")
+          APPID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" "$P")
+          NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$P")
+          echo "Profile: $NAME | team $TEAM | $APPID"
+          [ "$TEAM" = "$APPLE_TEAM_ID" ] || { echo "::error::Profile team $TEAM != APPLE_TEAM_ID $APPLE_TEAM_ID"; exit 1; }
+          [ "${APPID#*.}" = "dev.macless.tubwise" ] || { echo "::error::Profile is for ${APPID#*.}, expected dev.macless.tubwise"; exit 1; }
+          [ "$NAME" = "TubWise App Store" ] || { echo "::error::Profile name is '$NAME', expected 'TubWise App Store'"; exit 1; }
+
+      - name: Archive
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/TubWise.xcarchive" \
+            -destination "generic/platform=iOS" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            archive
+
+      - name: Write export options
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" << EOF2
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>method</key><string>app-store-connect</string>
+              <key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string>
+              <key>signingStyle</key><string>manual</string>
+              <key>provisioningProfiles</key>
+              <dict>
+                  <key>dev.macless.tubwise</key><string>TubWise App Store</string>
+              </dict>
+          </dict>
+          </plist>
+          EOF2
+
+      - name: Export .ipa
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/TubWise.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+
+      - name: Upload to TestFlight
+        env:
+          API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          API_PRIVATE_KEY_BASE64: ${{ secrets.APPSTORE_API_PRIVATE_KEY_BASE64 }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$API_PRIVATE_KEY_BASE64" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_${API_KEY_ID}.p8"
+          IPA_PATH=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
+          # altool can exit 0 on a server-side rejection, so check its text too.
+          set +e
+          OUT=$(xcrun altool --upload-app -f "$IPA_PATH" -t ios --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID" 2>&1)
+          CODE=$?
+          set -e
+          echo "$OUT"
+          if [ $CODE -ne 0 ] || echo "$OUT" | grep -qiE "validation failed|this bundle is invalid|nsunderlyingerror"; then
+            echo "::error::Upload or validation failed (exit $CODE). See output above."
+            exit 1
+          fi
