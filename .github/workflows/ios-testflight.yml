@@ -28,7 +28,7 @@ jobs:
           node-version: 20
 
       - name: Unit tests (water chemistry math)
-        run: node test/chem.test.mjs
+        run: node test/chem.test.mjs && node test/shape.test.mjs
 
       # Fails fast (before the 3 minute archive) if the App Store Connect API
       # key secrets don't work. Prints only fingerprints, never secret values.
