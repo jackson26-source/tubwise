@@ -1,10 +1,10 @@
 {
   "name": "tubwise",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test/chem.test.mjs"
+    "test": "node test/chem.test.mjs && node test/shape.test.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^7.0.0",
