@@ -45,6 +45,10 @@ plist = Xcodeproj::Plist.read_from_path(info_plist_path)
 plist['CFBundleDisplayName'] = 'TubWise'
 plist['ITSAppUsesNonExemptEncryption'] = false
 plist['UIRequiresFullScreen'] = true
+# The volume tool lets owners trace a photo of their pool or tub. iOS requires these
+# explanations before showing the photo picker or camera.
+plist['NSPhotoLibraryUsageDescription'] = 'Pick a photo of your pool or hot tub to trace its outline and work out the volume.'
+plist['NSCameraUsageDescription'] = 'Take a photo of your pool or hot tub to trace its outline and work out the volume.'
 plist['UISupportedInterfaceOrientations'] = ['UIInterfaceOrientationPortrait']
 plist.delete('UISupportedInterfaceOrientations~ipad')
 Xcodeproj::Plist.write_to_path(plist, info_plist_path)
