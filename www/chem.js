@@ -431,6 +431,7 @@ export function formatAmount(amount) {
     return `${round1(v / 128)} gal (${Math.round(v)} fl oz)`;
   }
   // weight
+  if (v < 0.1) return `${Math.max(1, Math.round(v * G_PER_OZ))} g`;
   if (v < 1) return `${round1(v)} oz`;
   if (v < 16) return `${Math.round(v * 2) / 2} oz`;
   const lb = v / 16;

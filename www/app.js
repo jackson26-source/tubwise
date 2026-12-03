@@ -114,12 +114,19 @@ function go(s, opts = {}) {
   if (!active() && s !== 'onboard') s = 'onboard';
   if (s === 'setup' && !opts.keepDraft) draft = clone(active());
   if (s === 'onboard' && !opts.keepDraft) draft = Object.assign(defaults('spa'), { isNew: true });
+  const changed = s !== screen;
   screen = s;
   document.body.dataset.screen = s;
   document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-current', b.dataset.tab === s ? 'page' : 'false'));
   ({ today: renderToday, test: renderTest, plan: renderPlan, history: renderHistory, setup: renderSetup, onboard: renderSetup, trouble: renderTrouble, fill: renderFill })[s]();
   if (!opts.keepScroll) window.scrollTo(0, 0);
+  if (changed) for (const el of view.children) el.classList.add('rise');
 }
+
+// It's an app, not a web page: no pinch or double-tap zoom.
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 const clone = (b) => b ? { ...b, targets: { ...(b.targets || {}) } } : null;
 
 // ---------- sheets ----------

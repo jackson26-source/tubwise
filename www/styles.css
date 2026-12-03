@@ -50,7 +50,8 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; overflow-x: hidden; }
+body { overflow-x: hidden; }
 html, body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--text); }
 body { min-height: 100vh; -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; cursor: pointer; }
@@ -291,6 +292,8 @@ h1 { font-family: var(--round); font-size: 34px; line-height: 1.1; font-weight: 
 }
 .row input[type=text] { width: 14ch; }
 .row input:focus { color: var(--ink); }
+.row select:focus, .row select:active { outline: none; background-color: transparent; color: var(--ink); }
+.row select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .row input::placeholder { color: var(--ink-3); }
 .row .suffix { color: var(--ink-3); font-size: 15px; }
 .row select {
@@ -371,9 +374,9 @@ dialog.sheet::backdrop { background: rgba(4, 18, 24, .45); }
 .vol-out span { font-size: 14px; color: var(--ink-2); }
 
 @media (prefers-reduced-motion: no-preference) {
-  main > * { animation: rise .26s cubic-bezier(.2,.8,.2,1) both; }
-  main > *:nth-child(2) { animation-delay: .03s; } main > *:nth-child(3) { animation-delay: .06s; } main > *:nth-child(4) { animation-delay: .09s; }
-  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  /* Only when moving to a new screen, never when a screen redraws itself (steppers, pickers). */
+  main > .rise { animation: rise .22s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes rise { from { opacity: .35; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   main > .nav { animation: none; }
 }
 
