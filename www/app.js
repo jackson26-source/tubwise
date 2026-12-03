@@ -1,5 +1,6 @@
 import * as C from './chem.js';
 import { createShapeTool } from './shape.js';
+import { MODELS, TROUBLES, FILL_STEPS } from './guides.js';
 
 // ---------- storage ----------
 const KEY = 'poolside.v1';
@@ -35,7 +36,8 @@ function defaults(type = 'spa') {
     targets: {},
   };
 }
-const isPremium = () => !!state.premiumPreview;
+// 1.0 ships free with everything unlocked. The subscription arrives in 1.1.
+const isPremium = () => true;
 const FREE_HISTORY = 10;
 
 // ---------- icons ----------
@@ -104,6 +106,7 @@ let screen = 'today';
 let draft = null;            // body being edited
 let current = null;          // { test, plan, from }
 let testDraft = {};          // values being entered on the test screen
+let troubleId = null;        // open troubleshooter topic
 
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
 
@@ -114,7 +117,7 @@ function go(s, opts = {}) {
   screen = s;
   document.body.dataset.screen = s;
   document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-current', b.dataset.tab === s ? 'page' : 'false'));
-  ({ today: renderToday, test: renderTest, plan: renderPlan, history: renderHistory, setup: renderSetup, onboard: renderSetup })[s]();
+  ({ today: renderToday, test: renderTest, plan: renderPlan, history: renderHistory, setup: renderSetup, onboard: renderSetup, trouble: renderTrouble, fill: renderFill })[s]();
   if (!opts.keepScroll) window.scrollTo(0, 0);
 }
 const clone = (b) => b ? { ...b, targets: { ...(b.targets || {}) } } : null;
@@ -240,6 +243,13 @@ function renderToday() {
       <h1><button class="title-switch" id="switch" type="button" aria-haspopup="dialog">${esc(b.name)}${I.chevDown}</button></h1></header>
     ${hero}
     ${careTiles(b, last)}
+    <section class="sec" aria-label="Help">
+      <div class="sec-head"><h2>Help</h2></div>
+      <div class="group">
+        <button class="opt-row" type="button" id="goTrouble"><span class="ic">${I.alert}</span><span><span class="t">Something wrong with the water?</span><span class="d">Cloudy, foamy, smelly, itchy and more</span></span>${I.chevRight}</button>
+        ${b.type === 'spa' ? `<button class="opt-row" type="button" id="goFill"><span class="ic">${I.refill}</span><span><span class="t">Drain and refill guide</span><span class="d">${fillProgressText(b)}</span></span>${I.chevRight}</button>` : ''}
+      </div>
+    </section>
     ${last ? `<section class="sec" aria-label="Readings">
       <div class="sec-head"><h2>Readings</h2><button class="link" id="seeHist" type="button">History</button></div>
       <div class="group">${sum.rs.map(r => readingRow(r)).join('')}</div>
@@ -250,6 +260,8 @@ function renderToday() {
   view.querySelector('#goTest').onclick = () => { testDraft = {}; go('test'); };
   const gp = view.querySelector('#goPlan'); if (gp) gp.onclick = () => { current = { test: last, plan, from: 'today' }; go('plan'); };
   const sh = view.querySelector('#seeHist'); if (sh) sh.onclick = () => go('history');
+  view.querySelector('#goTrouble').onclick = () => { troubleId = null; go('trouble'); };
+  const gf = view.querySelector('#goFill'); if (gf) gf.onclick = () => go('fill');
   const rf = view.querySelector('#refilled'); if (rf) rf.onclick = () => { b.lastRefill = Date.now(); save(); go('today', { keepScroll: true }); };
 }
 
@@ -509,6 +521,87 @@ function stepCard(s, i, test, waitLeft) {
   </article>`;
 }
 
+// ---------- troubleshooter ----------
+const TI = {
+  cloud: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.5Z"/></svg>',
+  foam: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="14" r="4"/><circle cx="15.5" cy="10" r="3.5"/><circle cx="16" cy="17" r="2.5"/></svg>',
+  nose: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9c3-2 5 2 8 0s5-2 8 0M4 14c3-2 5 2 8 0s5-2 8 0"/></svg>',
+  flake: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/></svg>',
+};
+const tIcon = (k) => TI[k] || I[k] || I.drop;
+
+function renderTrouble() {
+  const b = active();
+  const t = TROUBLES.find(x => x.id === troubleId);
+  if (!t) {
+    view.innerHTML = `
+      <header class="nav"><button class="back" id="back" type="button">${I.back}Today</button><span class="nav-title">Water problems</span><span></span></header>
+      <div class="summary"><h1>What's going on?</h1><p>Pick what you're seeing. You'll get the likely cause and how to fix it.</p></div>
+      <div class="group">${TROUBLES.map(x => `<button class="opt-row" type="button" data-t="${x.id}"><span class="ic">${tIcon(x.icon)}</span><span><span class="t">${esc(x.title)}</span></span>${I.chevRight}</button>`).join('')}</div>`;
+    view.querySelector('#back').onclick = () => go('today');
+    view.querySelectorAll('[data-t]').forEach(el => el.onclick = () => { troubleId = el.dataset.t; go('trouble'); });
+    return;
+  }
+  const last = testsOf(b)[0];
+  const recent = last && Date.now() - last.at < 2 * DAY ? uniqReadings(C.makePlan(b, last).readings) : null;
+  const off = recent ? recent.filter(r => r.status !== 'ok') : [];
+  view.innerHTML = `
+    <header class="nav"><button class="back" id="back" type="button">${I.back}Problems</button><span class="nav-title">Water problem</span><span></span></header>
+    <div class="summary"><h1>${esc(t.title)}</h1><p>${esc(t.what)}</p></div>
+    ${t.medical ? `<div class="callout warn">${I.alert}<span><strong>Health first</strong>A rash or skin infection needs a doctor or pharmacist. TubWise helps with the water, not with treatment.</span></div>` : ''}
+    ${recent ? `<section class="sec"><div class="sec-head"><h2>Your last test</h2></div>
+      ${off.length ? `<div class="group">${off.map(r => readingRow(r)).join('')}</div><p class="foot">These were out of range ${esc(fmtWhen(last.at).toLowerCase())}. Start there.</p>`
+        : `<p class="foot">Everything was in range ${esc(fmtWhen(last.at).toLowerCase())}. Test again now, since things may have changed.</p>`}</section>`
+      : `<div class="callout">${I.flask}<span><strong>Test first</strong>Check ${esc(t.check.join(', ').toLowerCase())}. Most of these problems start with one reading being off.</span></div>`}
+    <section class="sec"><div class="sec-head"><h2>How to fix it</h2></div>
+      <ol class="group steps-list">${t.fix.map(f => `<li>${esc(f)}</li>`).join('')}</ol></section>
+    <div class="actionbar"><div class="actionbar-inner"><div style="display:flex;gap:10px">
+      ${t.cta.map((c, i) => `<button class="btn${i ? ' tinted' : ''}" type="button" data-cta="${c}">${c === 'test' ? 'Test water' : 'Refill guide'}</button>`).join('')}
+    </div></div></div>`;
+  view.querySelector('#back').onclick = () => { troubleId = null; go('trouble'); };
+  view.querySelectorAll('[data-cta]').forEach(el => el.onclick = () => { if (el.dataset.cta === 'test') { testDraft = {}; go('test'); } else go('fill'); });
+  if (b.type !== 'spa') view.querySelectorAll('[data-cta="fill"]').forEach(el => el.remove());
+}
+
+// ---------- drain and refill guide ----------
+function fillState(b) { state.fill ||= {}; return (state.fill[b.id] ||= { done: {} }); }
+function fillProgressText(b) {
+  const f = (state.fill || {})[b.id];
+  const n = f ? Object.keys(f.done || {}).length : 0;
+  if (n && n < FILL_STEPS.length) return `${n} of ${FILL_STEPS.length} steps done`;
+  return 'Step by step, with startup chemistry';
+}
+function renderFill() {
+  const b = active();
+  const f = fillState(b);
+  const n = Object.keys(f.done).length;
+  const all = n === FILL_STEPS.length;
+  const days = C.waterChangeDays(b.gallons, b.soaksPerWeek);
+  view.innerHTML = `
+    <header class="nav"><button class="back" id="back" type="button">${I.back}Today</button><span class="nav-title">Drain and refill</span><span></span></header>
+    <div class="summary"><h1>${all ? 'Fresh water' : 'Drain and refill'}</h1>
+      <p>${all ? 'All done. Your water change countdown has been reset.' : `Change the water about every ${days} days at your usage. Tick off each step as you go.`}</p>
+      <div class="progress" aria-label="${n} of ${FILL_STEPS.length} done">${FILL_STEPS.map(s => `<i class="${f.done[s.id] ? 'on' : ''}"></i>`).join('')}</div></div>
+    <section class="sec">${FILL_STEPS.map((s, i) => `
+      <article class="step${f.done[s.id] ? ' done' : ''}">
+        <button class="check" type="button" data-s="${s.id}" aria-pressed="${!!f.done[s.id]}" aria-label="${f.done[s.id] ? 'Mark not done' : 'Mark done'}: ${esc(s.title)}">${I.check}</button>
+        <div class="s-title"><span>${i + 1}. ${esc(s.title)}</span></div>
+        <div class="body detail-wrap"><p>${esc(s.body)}</p>
+          ${s.action === 'test' ? `<button class="btn tinted" type="button" data-test style="width:auto;align-self:flex-start;min-height:40px">Test water</button>` : ''}</div>
+      </article>`).join('')}</section>
+    ${n ? `<button class="btn plain" id="resetFill" type="button">Start over</button>` : ''}`;
+  view.querySelector('#back').onclick = () => go('today');
+  view.querySelectorAll('[data-test]').forEach(el => el.onclick = () => { testDraft = {}; go('test'); });
+  view.querySelectorAll('.check[data-s]').forEach(c => c.addEventListener('click', () => {
+    const id = c.dataset.s;
+    if (f.done[id]) delete f.done[id]; else f.done[id] = Date.now();
+    if (id === 'refill' && f.done[id]) b.lastRefill = Date.now();
+    if (Object.keys(f.done).length === FILL_STEPS.length) b.lastRefill = b.lastRefill || Date.now();
+    save(); go('fill', { keepScroll: true });
+  }));
+  const rs = view.querySelector('#resetFill'); if (rs) rs.onclick = () => { f.done = {}; save(); go('fill'); };
+}
+
 // ---------- history ----------
 function sparkline(points, range, label, unit) {
   if (points.length < 2) return '';
@@ -613,7 +706,7 @@ function renderSetup() {
       <form class="group" id="setupForm" novalidate onsubmit="return false">
         <div class="row"><label for="f-name">Name</label><input id="f-name" type="text" name="name" value="${esc(b.name)}" maxlength="40" autocomplete="off"></div>
         <div class="row"><label for="f-gal">Volume</label><span class="rv"><input id="f-gal" type="number" inputmode="decimal" name="gallons" value="${esc(b.gallons)}" placeholder="${spa ? '400' : '15000'}"><span class="suffix">gal</span></span></div>
-        <div class="row btnrow"><button class="link" type="button" id="calcVol">Not sure? Work out the volume</button></div>
+        <div class="row btnrow"><button class="link" type="button" id="calcVol">${spa ? 'Not sure? Pick your model or measure it' : 'Not sure? Work out the volume'}</button></div>
         ${!onboard && !b.isNew ? `<div class="row stack"><span class="rl">Type</span>${segHtml('type', b.type, [['spa', 'Hot tub'], ['pool', 'Pool']])}</div>` : ''}
         ${spa ? '' : `<div class="row"><label for="s-surface">Surface</label>${selectHtml('surface', b.surface, [['plaster', 'Plaster or pebble'], ['vinyl', 'Vinyl'], ['fiberglass', 'Fiberglass']])}</div>`}
         <div class="row stack"><span class="rl">Sanitizer</span>${segHtml('sanitizer', b.sanitizer, sanOpts)}</div>
@@ -762,12 +855,19 @@ function targetFields(b) {
 }
 
 function volumeSheet() {
-  let shape = draft._shape || 'rect';
   const spa = draft.type === 'spa';
-  const simple = ['rect', 'round', 'oval'].includes(shape);
-  const body = () => `${sheetHead('Work out the volume')}
-    ${segHtml('shape', shape, [['rect', 'Rectangle'], ['round', 'Round'], ['oval', 'Oval'], ['draw', 'Draw it'], ['photo', 'Photo']])}
-    ${['rect', 'round', 'oval'].includes(shape) ? `<div class="group">
+  let shape = draft._shape || (spa ? 'model' : 'rect');
+  let mode = shape === 'model' ? 'model' : ['rect', 'round', 'oval'].includes(shape) ? 'measure' : shape;
+  const modelList = () => MODELS.map(g => `<section class="sec"><p class="st-cap">${esc(g.group)}</p>
+      <div class="group">${g.items.map((m, i) => `<button class="opt-row model-row" type="button" data-gal="${m.gal}">
+        <span><span class="t">${esc(m.name)}</span><span class="d">${esc(m.sub)}</span></span>
+        <span class="model-gal">${g.note ? '≈' : ''}${m.gal}<small>gal</small></span>${I.chevRight}</button>`).join('')}</div>
+      ${g.note ? `<p class="foot">${esc(g.note)}</p>` : ''}</section>`).join('');
+  const body = () => `${sheetHead(spa ? 'How much water?' : 'Work out the volume')}
+    ${segHtml('mode', mode, [...(spa ? [['model', 'Pick model']] : []), ['measure', 'Measure'], ['draw', 'Draw it'], ['photo', 'Photo']])}
+    ${mode === 'model' ? modelList() + '<p class="foot">Not listed? Use Measure, Draw it or Photo.</p>'
+    : mode === 'measure' ? `${segHtml('shape', ['rect', 'round', 'oval'].includes(shape) ? shape : 'rect', [['rect', 'Rectangle'], ['round', 'Round'], ['oval', 'Oval']])}
+    <div class="group">
       ${shape === 'round'
         ? `<div class="row"><label for="v-d">Diameter</label><span class="rv"><input id="v-d" type="number" inputmode="decimal" data-v="d" placeholder="0"><span class="suffix">ft</span></span></div>`
         : `<div class="row"><label for="v-l">Length</label><span class="rv"><input id="v-l" type="number" inputmode="decimal" data-v="l" placeholder="0"><span class="suffix">ft</span></span></div>
@@ -778,18 +878,29 @@ function volumeSheet() {
     <p class="foot">${spa ? 'Measure inside the shell. The label or manual is more accurate if you have it.' : 'Measure the water, not the deck. One depth is fine if the floor is flat.'}</p>
     <div class="vol-out" aria-live="polite"><b id="volNum">–</b><span>US gallons</span></div>`
     : `<div id="shapeTool"></div>`}
-    <button class="btn" id="useVol" type="button" disabled>Use this volume</button>`;
+    ${mode === 'model' ? '' : '<button class="btn" id="useVol" type="button" disabled>Use this volume</button>'}`;
   sheet(body(), function mount(d) {
     let gal = 0;
     const wire = () => {
-      d.querySelector('[data-seg="shape"]').addEventListener('click', (e) => {
-        const btn = e.target.closest('button'); if (!btn) return;
-        shape = btn.dataset.v; draft._shape = shape;
+      const rerender = () => {
         d.querySelector('.sheet-in').innerHTML = '<div class="grabber" aria-hidden="true"></div>' + body();
         d.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => d.close()));
         wire();
+      };
+      d.querySelector('[data-seg="mode"]').addEventListener('click', (e) => {
+        const btn = e.target.closest('button'); if (!btn) return;
+        mode = btn.dataset.v;
+        shape = mode === 'measure' ? (['rect', 'round', 'oval'].includes(shape) ? shape : 'rect') : mode;
+        draft._shape = shape; rerender();
       });
+      const shapeSeg = d.querySelector('[data-seg="shape"]');
+      if (shapeSeg) shapeSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('button'); if (!btn) return;
+        shape = btn.dataset.v; draft._shape = shape; rerender();
+      });
+      d.querySelectorAll('.model-row').forEach(r => r.addEventListener('click', () => { draft.gallons = Number(r.dataset.gal); d.close(); renderSetup(); }));
       const use = d.querySelector('#useVol');
+      if (!use) return;
       use.disabled = true; gal = 0;
       const host = d.querySelector('#shapeTool');
       if (host) {

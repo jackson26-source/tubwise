@@ -62,7 +62,8 @@ main {
   padding: 0 16px calc(96px + var(--safe-b));
   display: flex; flex-direction: column; gap: 22px;
 }
-body[data-screen=test] main, body[data-screen=plan] main, body[data-screen=onboard] main { padding-bottom: calc(110px + var(--safe-b)); }
+body[data-screen=test] main, body[data-screen=plan] main, body[data-screen=onboard] main, body[data-screen=trouble] main { padding-bottom: calc(110px + var(--safe-b)); }
+body[data-screen=fill] main { padding-bottom: calc(40px + var(--safe-b)); }
 
 /* ---------- headers ---------- */
 .lt { padding-top: calc(var(--safe-t) + 18px); display: flex; flex-direction: column; gap: 2px; }
@@ -81,7 +82,7 @@ h1 { font-family: var(--round); font-size: 34px; line-height: 1.1; font-weight: 
 }
 .nav .back { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; color: var(--accent); font-size: 17px; padding: 8px; justify-self: start; border-radius: 10px; }
 .nav .back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-.nav .nav-title { font-weight: 600; font-size: 17px; }
+.nav .nav-title { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
 .nav .nav-action { justify-self: end; }
 
 /* ---------- section labels ---------- */
@@ -326,7 +327,7 @@ h1 { font-family: var(--round); font-size: 34px; line-height: 1.1; font-weight: 
   background: var(--bar-bg); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
   border-top: .5px solid var(--hair);
 }
-body[data-screen=test] .tabs, body[data-screen=plan] .tabs, body[data-screen=onboard] .tabs { display: none; }
+body[data-screen=test] .tabs, body[data-screen=plan] .tabs, body[data-screen=onboard] .tabs, body[data-screen=trouble] .tabs, body[data-screen=fill] .tabs { display: none; }
 .tab { flex: 1; max-width: 160px; border: 0; background: none; color: var(--ink-3); padding: 4px 0; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; font-weight: 600; min-height: 50px; }
 .tab svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tab[aria-current=page] { color: var(--accent); }
@@ -415,3 +416,11 @@ dialog.sheet::backdrop { background: rgba(4, 18, 24, .45); }
 .st-sides label small { color: var(--ink-3); font-size: 13px; }
 .st-letter { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: var(--fill-2); font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .st-sides .row.on .st-letter { background: var(--low); color: #fff; }
+
+/* ---------- help screens ---------- */
+.opt-row.model-row { grid-template-columns: 1fr auto 14px; }
+.model-gal { font-family: var(--round); font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.model-gal small { font-family: var(--text); font-size: 12px; font-weight: 500; color: var(--ink-3); margin-left: 3px; }
+.steps-list { margin: 0; padding: 0; list-style: none; counter-reset: st; }
+.steps-list li { counter-increment: st; display: grid; grid-template-columns: 28px 1fr; gap: 12px; padding: 13px 16px; font-size: 15px; line-height: 1.5; }
+.steps-list li::before { content: counter(st); width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 13px; display: grid; place-items: center; margin-top: -1px; }
