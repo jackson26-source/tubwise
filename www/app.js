@@ -10,13 +10,14 @@ function load() {
 let state = load();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage unavailable */ } }
 const active = () => state.bodies.find(b => b.id === state.activeId) || null;
+const testsOf = (b) => (b && state.tests[b.id]) || [];
 const uid = () => Math.random().toString(36).slice(2, 10);
-
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = document.getElementById('view');
-const bodySelect = document.getElementById('bodySelect');
+const DAY = 86400000;
+const WAIT_MS = 30 * 60000;
 
-function defaults(type = 'pool') {
+function defaults(type = 'spa') {
   return {
     id: uid(), name: type === 'spa' ? 'Hot tub' : 'Pool', type,
     gallons: type === 'spa' ? 400 : '', surface: 'plaster',
@@ -36,117 +37,634 @@ function defaults(type = 'pool') {
 const isPremium = () => !!state.premiumPreview;
 const FREE_HISTORY = 10;
 
-// ---------- routing ----------
-let tab = 'test';
-let draft = null;        // body being edited in setup
-let lastPlan = null;     // { test, plan }
-document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
-bodySelect.addEventListener('change', () => {
-  if (bodySelect.value === '__new') {
-    if (state.bodies.length >= 1 && !isPremium()) { renderSwitcher(); showPremium('Track a hot tub and a pool (or two tubs) side by side.'); return; }
-    draft = defaults(state.bodies.length ? 'pool' : 'spa'); draft.isNew = true; go('setup', true); return;
-  }
-  state.activeId = bodySelect.value; save(); lastPlan = null; go(tab);
-});
+// ---------- icons ----------
+const I = {
+  chevDown: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>',
+  chevRight: '<svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="m5 2 5 5-5 5"/></svg>',
+  minus: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h10"/></svg>',
+  plus: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h10M9 4v10"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  x: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  drop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5c3 4 6 7.3 6 10.6A6 6 0 0 1 6 14.1C6 10.8 9 7.5 12 3.5Z"/></svg>',
+  flask: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/><path d="M7.5 14h9"/></svg>',
+  refill: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>',
+  alert: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.5 20h19L12 4Z"/><path d="M12 10v4M12 17.5v.01"/></svg>',
+  chart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 3 5-6"/></svg>',
+  tub: '<svg viewBox="0 0 40 40" aria-hidden="true"><rect x="5" y="16" width="30" height="16" rx="5"/><path d="M5 22c3 0 3-2 6-2s3 2 6 2 3-2 6-2 3 2 6 2 3-2 6-2"/><path d="M14 11c0-2 2-2 2-4M20 11c0-2 2-2 2-4M26 11c0-2 2-2 2-4"/></svg>',
+  pool: '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 26c3 0 3-2 6-2s3 2 6 2 3-2 6-2 3 2 6 2 3-2 6-2 3 2 4 2"/><path d="M4 32c3 0 3-2 6-2s3 2 6 2 3-2 6-2 3 2 6 2 3-2 6-2 3 2 4 2"/><path d="M14 22V8a3 3 0 0 1 6 0M26 22V8a3 3 0 0 1 6 0M14 12h12M14 17h12"/></svg>',
+  plusCircle: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9Z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
+  sync: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>',
+  history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>',
+  waves: `<svg class="waves" viewBox="0 0 800 90" preserveAspectRatio="none" aria-hidden="true">
+    <g><path d="M0 40c50 0 50-14 100-14s50 14 100 14 50-14 100-14 50 14 100 14 50-14 100-14 50 14 100 14 50-14 100-14 50 14 100 14v50H0Z"/></g>
+    <g><path d="M0 58c50 0 50-12 100-12s50 12 100 12 50-12 100-12 50 12 100 12 50-12 100-12 50 12 100 12 50-12 100-12 50 12 100 12v32H0Z"/></g></svg>`,
+};
 
-function go(t, keepDraft = false) {
-  tab = t;
-  if (!active() && t !== 'setup') tab = 'setup';
-  if (tab === 'setup' && !keepDraft) draft = active() ? { ...active(), targets: { ...(active().targets || {}) } } : Object.assign(defaults(state.bodies.length ? 'pool' : 'spa'), { isNew: true });
-  document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
-  renderSwitcher();
-  ({ test: renderTest, history: renderHistory, setup: renderSetup, plan: renderPlan })[tab]();
-  window.scrollTo(0, 0);
+// ---------- test strip model ----------
+// Pad colours approximate common 6-in-1 test strips. Brands differ, so the
+// exact number can always be typed or nudged with the steppers.
+const STRIPS = {
+  fc:  { step: 0.5, max: 30, pads: [[0, '#fbf6e9'], [0.5, '#f3e3ee'], [1, '#e6c8df'], [3, '#cf98c4'], [5, '#b56ca8'], [10, '#8c3d83']] },
+  br:  { step: 0.5, max: 30, pads: [[0, '#fbf6e9'], [1, '#f0dbea'], [2, '#e0bad8'], [4, '#c78bbd'], [10, '#a05699'], [20, '#782f71']] },
+  ph:  { step: 0.1, min: 6, max: 9, pads: [[6.2, '#f3c64f'], [6.8, '#f0a646'], [7.2, '#ea8548'], [7.8, '#de5f4b'], [8.4, '#c63c56']] },
+  ta:  { step: 10, max: 400, pads: [[0, '#e9d94a'], [40, '#bacb59'], [80, '#86b66d'], [120, '#5e9f7e'], [180, '#418684'], [240, '#2e6c80']] },
+  ch:  { step: 25, max: 1500, pads: [[0, '#4b70a8'], [100, '#6a6cab'], [250, '#8a67a8'], [500, '#a6609e'], [1000, '#bd5b8c']] },
+  cya: { step: 10, max: 300, pads: [[0, '#f2b47b'], [30, '#e89b7f'], [50, '#d98285'], [100, '#c66b8d'], [150, '#b05894'], [240, '#954a97']] },
+  cc:  { step: 0.1, max: 10, pads: null },
+  salt:{ step: 100, max: 8000, pads: null },
+};
+const SCALE = { fc: [0, 10], br: [0, 10], ph: [6.8, 8.2], ta: [0, 200], ch: [0, 600], cya: [0, 120], cc: [0, 2], salt: [1500, 4500] };
+const SHORT = { fc: 'FC', cc: 'CC', br: 'Br', ph: 'pH', ta: 'TA', ch: 'CH', cya: 'CYA', salt: 'Salt' };
+const STATUS_LABEL = { low: 'Low', ok: 'Good', high: 'High' };
+
+const fmtNum = (k, v) => k === 'ph' ? Number(v).toFixed(1) : String(Math.round(Number(v) * 10) / 10);
+const unitOf = (k) => (k === 'ph' ? '' : 'ppm');
+
+function rangeBar(k, value, range) {
+  let [lo, hi] = SCALE[k] || [0, 100];
+  if (k === 'fc') hi = Math.max(10, (range?.max || 0) * 1.5);
+  const pct = (v) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+  const band = range ? `<span class="band" style="left:${pct(range.min)}%;width:${Math.max(2, pct(range.max) - pct(range.min))}%"></span>` : '';
+  const st = range ? C.status(Number(value), range) : 'ok';
+  return `<div class="rbar" aria-hidden="true">${band}<span class="mark ${st}" style="left:${pct(Number(value))}%"></span></div>`;
 }
 
-function renderSwitcher() {
-  bodySelect.innerHTML = state.bodies.map(b => `<option value="${esc(b.id)}"${b.id === state.activeId ? ' selected' : ''}>${esc(b.name)}</option>`).join('')
-    + `<option value="__new">+ Add hot tub or pool</option>`;
-  if (!state.bodies.length) bodySelect.value = '__new';
+function uniqReadings(readings) {
+  const seen = new Set();
+  return readings.filter(r => (seen.has(r.key) ? false : seen.add(r.key)));
+}
+
+// ---------- routing ----------
+let screen = 'today';
+let draft = null;            // body being edited
+let current = null;          // { test, plan, from }
+let testDraft = {};          // values being entered on the test screen
+
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => go(b.dataset.tab)));
+
+function go(s, opts = {}) {
+  if (!active() && s !== 'onboard') s = 'onboard';
+  if (s === 'setup' && !opts.keepDraft) draft = clone(active());
+  if (s === 'onboard' && !opts.keepDraft) draft = Object.assign(defaults('spa'), { isNew: true });
+  screen = s;
+  document.body.dataset.screen = s;
+  document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-current', b.dataset.tab === s ? 'page' : 'false'));
+  ({ today: renderToday, test: renderTest, plan: renderPlan, history: renderHistory, setup: renderSetup, onboard: renderSetup })[s]();
+  if (!opts.keepScroll) window.scrollTo(0, 0);
+}
+const clone = (b) => b ? { ...b, targets: { ...(b.targets || {}) } } : null;
+
+// ---------- sheets ----------
+function sheet(html, mount) {
+  const d = document.createElement('dialog');
+  d.className = 'sheet';
+  d.innerHTML = `<div class="sheet-in"><div class="grabber" aria-hidden="true"></div>${html}</div>`;
+  document.body.appendChild(d);
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  d.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => d.close()));
+  if (mount) mount(d);
+  d.showModal();
+  return d;
+}
+const sheetHead = (title) => `<div class="sheet-head"><h2>${esc(title)}</h2><button class="xbtn" type="button" data-close aria-label="Close">${I.x}</button></div>`;
+
+function switcherSheet() {
+  sheet(`${sheetHead('Your water')}
+    <div class="group">
+      ${state.bodies.map(b => `<button class="opt-row" type="button" data-id="${esc(b.id)}">
+        <span class="ic">${b.type === 'spa' ? I.drop : I.drop}</span>
+        <span><span class="t">${esc(b.name)}</span><span class="d">${Number(b.gallons).toLocaleString()} gal · ${b.type === 'spa' ? 'hot tub' : 'pool'} · ${esc(b.sanitizer)}</span></span>
+        ${b.id === state.activeId ? `<svg class="tick" viewBox="0 0 24 24" aria-label="Selected"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>` : '<span></span>'}
+      </button>`).join('')}
+      <button class="opt-row" type="button" data-id="__new">
+        <span class="ic">${I.plusCircle}</span>
+        <span><span class="t">Add a hot tub or pool</span>${isPremium() ? '' : '<span class="d">Premium</span>'}</span><span></span>
+      </button>
+    </div>`, (d) => {
+    d.querySelectorAll('[data-id]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.id;
+      d.close();
+      if (id === '__new') {
+        if (!isPremium()) { premiumSheet('Track a hot tub and a pool, or two tubs, side by side.'); return; }
+        draft = Object.assign(defaults('pool'), { isNew: true });
+        go('setup', { keepDraft: true });
+        return;
+      }
+      state.activeId = id; save(); current = null; testDraft = {}; go(screen === 'setup' ? 'setup' : screen === 'history' ? 'history' : 'today');
+    }));
+  });
+}
+
+function premiumSheet(reason) {
+  sheet(`
+    <div class="premium-hero"><h2>TubWise Premium</h2><p>${esc(reason || 'Everything you need to keep the water right all year.')}</p></div>
+    <ul class="perks group">
+      <li>${I.drop}<span>Hot tub <em>and</em> pool, or as many as you own</span></li>
+      <li>${I.chart}<span>Every test kept, with trend charts</span></li>
+      <li>${I.bell}<span>Reminders to test, shock and change the water</span></li>
+      <li>${I.sync}<span>Sync across your iPhone and iPad</span></li>
+    </ul>
+    <button class="btn" id="pStart" type="button">Start 7-day free trial</button>
+    <p class="price">Then <b>$9.99 a year</b>. Cancel anytime in Settings.</p>
+    <p class="foot" id="pNote" aria-live="polite" style="text-align:center"></p>
+    <button class="btn plain" type="button" data-close>Not now</button>`, (d) => {
+    d.querySelector('#pStart').onclick = () => {
+      // App Store purchase goes here (RevenueCat). Until then the preview can be unlocked locally.
+      const n = d.querySelector('#pNote');
+      n.innerHTML = 'Purchases open with the App Store release. <button class="link" id="pPreview" type="button">Unlock a preview</button>';
+      n.querySelector('#pPreview').onclick = () => { state.premiumPreview = true; save(); d.close(); go(screen, { keepDraft: true, keepScroll: true }); };
+    };
+  });
+}
+
+// ---------- today ----------
+function statusSummary(plan) {
+  const rs = uniqReadings(plan.readings);
+  const off = rs.filter(r => r.status !== 'ok');
+  return { rs, off };
+}
+function relDays(d) {
+  if (d > 1) return `in ${d} days`;
+  if (d === 1) return 'tomorrow';
+  if (d === 0) return 'today';
+  return `${-d} day${d === -1 ? '' : 's'} late`;
+}
+function fmtWhen(ts) {
+  const d = new Date(ts), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  if (sameDay) return `Today, ${time}`;
+  if (d.toDateString() === y.toDateString()) return `Yesterday, ${time}`;
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + `, ${time}`;
+}
+
+function renderToday() {
+  const b = active();
+  const tests = testsOf(b);
+  const last = tests[0];
+  const plan = last ? C.makePlan(b, last) : null;
+  const sum = plan ? statusSummary(plan) : null;
+  const doneCount = last ? Object.keys(last.done || {}).length : 0;
+  const pending = plan && plan.steps.length && doneCount < plan.steps.length;
+  const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+  let hero;
+  if (!last) {
+    hero = `<section class="hero" aria-label="Water status">${I.waves}
+      <div><p class="hero-k">No tests yet</p><p class="hero-h">Let's check your water</p>
+      <p class="hero-s">Dip a test strip, match the colours, and get exact doses for your ${b.type === 'spa' ? 'tub' : 'pool'}.</p></div>
+      <div class="hero-actions"><button class="btn" id="goTest" type="button">Test water</button></div></section>`;
+  } else {
+    const ok = sum.off.length === 0;
+    const head = ok ? 'Water is balanced' : pending ? `${plan.steps.length - doneCount} step${plan.steps.length - doneCount === 1 ? '' : 's'} to do` : `${sum.off.length} reading${sum.off.length === 1 ? '' : 's'} off`;
+    hero = `<section class="hero" aria-label="Water status">${I.waves}
+      <div class="hero-top"><div><p class="hero-k">Last test · ${esc(fmtWhen(last.at))}</p><p class="hero-h">${head}</p>
+        ${pending && doneCount ? `<p class="hero-s">${doneCount} of ${plan.steps.length} done</p>` : ''}</div>
+        <span class="hero-badge">${ok ? I.check : I.flask}</span></div>
+      <div class="hero-dots">${sum.rs.map(r => `<span class="hdot ${r.status}"><i></i>${SHORT[r.key] || esc(r.label)} ${esc(fmtNum(r.key, r.value))}</span>`).join('')}</div>
+      <div class="hero-actions">
+        ${pending ? `<button class="btn" id="goPlan" type="button">Continue plan</button><button class="btn ghost" id="goTest" type="button">New test</button>`
+                  : `<button class="btn" id="goTest" type="button">Test water</button>`}
+      </div></section>`;
+  }
+
+  view.innerHTML = `
+    <header class="lt"><p class="eyebrow">${esc(today)}</p>
+      <h1><button class="title-switch" id="switch" type="button" aria-haspopup="dialog">${esc(b.name)}${I.chevDown}</button></h1></header>
+    ${hero}
+    ${careTiles(b, last)}
+    ${last ? `<section class="sec" aria-label="Readings">
+      <div class="sec-head"><h2>Readings</h2><button class="link" id="seeHist" type="button">History</button></div>
+      <div class="group">${sum.rs.map(r => readingRow(r)).join('')}</div>
+      <p class="foot">The green band is the ideal range for your ${b.type === 'spa' ? 'hot tub' : 'pool'}.</p>
+    </section>` : ''}
+  `;
+  view.querySelector('#switch').onclick = switcherSheet;
+  view.querySelector('#goTest').onclick = () => { testDraft = {}; go('test'); };
+  const gp = view.querySelector('#goPlan'); if (gp) gp.onclick = () => { current = { test: last, plan, from: 'today' }; go('plan'); };
+  const sh = view.querySelector('#seeHist'); if (sh) sh.onclick = () => go('history');
+  const rf = view.querySelector('#refilled'); if (rf) rf.onclick = () => { b.lastRefill = Date.now(); save(); go('today', { keepScroll: true }); };
+}
+
+function readingRow(r) {
+  const u = unitOf(r.key);
+  return `<div class="rrow"><span class="name">${esc(r.label)}</span>
+    <span class="val">${esc(fmtNum(r.key, r.value))}${u ? `<small>${u}</small>` : ''}<span class="pill ${r.status}">${STATUS_LABEL[r.status]}</span></span>
+    ${rangeBar(r.key, r.value, r.range)}
+    <span class="scale"><span>Ideal ${esc(r.range.min)}–${esc(r.range.max)}${u ? ' ' + u : ''}</span><span>Target ${esc(r.range.target ?? '')}</span></span></div>`;
+}
+
+function careTiles(b, last) {
+  const every = Number(b.testEveryDays) || (b.type === 'spa' ? 3 : 7);
+  const tiles = [];
+  if (last) {
+    const due = last.at + every * DAY;
+    const d = Math.round((due - Date.now()) / DAY);
+    const frac = Math.min(1, Math.max(0, (Date.now() - last.at) / (every * DAY)));
+    tiles.push(`<div class="tile"><span class="k">${I.flask}Next test</span><span class="v ${d < 0 ? 'late' : ''}">${relDays(d)}</span>
+      <span class="s">Every ${every} days</span><span class="meter"><i class="${d < 0 ? 'late' : ''}" style="width:${Math.round(frac * 100)}%"></i></span></div>`);
+  } else {
+    tiles.push(`<div class="tile"><span class="k">${I.flask}Testing</span><span class="v">Every ${every} days</span><span class="s">Change this in Setup.</span></div>`);
+  }
+  if (b.type === 'spa') {
+    const days = C.waterChangeDays(b.gallons, b.soaksPerWeek);
+    if (b.lastRefill) {
+      const d = Math.round((b.lastRefill + days * DAY - Date.now()) / DAY);
+      const frac = Math.min(1, Math.max(0, (Date.now() - b.lastRefill) / (days * DAY)));
+      tiles.push(`<div class="tile"><span class="k">${I.refill}Water change</span><span class="v ${d < 0 ? 'late' : ''}">${relDays(d)}</span>
+        <span class="s">Every ${days} days at ${esc(b.soaksPerWeek)} soaks a week</span>
+        <span class="meter"><i class="${d < 0 ? 'late' : ''}" style="width:${Math.round(frac * 100)}%"></i></span>
+        <button class="link" id="refilled" type="button">I refilled it</button></div>`);
+    } else {
+      tiles.push(`<div class="tile"><span class="k">${I.refill}Water change</span><span class="v">Every ${days} days</span>
+        <span class="s">At ${esc(b.soaksPerWeek)} soaks a week</span><button class="link" id="refilled" type="button" style="margin-top:auto">I refilled it today</button></div>`);
+    }
+  } else if (tiles.length === 1) {
+    tiles.push(`<div class="tile"><span class="k">${I.drop}Your pool</span><span class="v">${Number(b.gallons).toLocaleString()}</span><span class="s">gallons · ${esc(b.surface)} · ${esc(b.sanitizer)}</span></div>`);
+  }
+  return `<section class="tiles" aria-label="Care schedule">${tiles.join('')}</section>`;
+}
+
+// ---------- test ----------
+function fieldsFor(b) {
+  const t = C.targetsFor(b);
+  const list = [];
+  if (b.sanitizer === 'bromine') list.push({ k: 'br', l: 'Bromine', r: t.br });
+  else list.push({ k: 'fc', l: 'Free chlorine', r: null });
+  list.push({ k: 'ph', l: 'pH', r: t.ph });
+  list.push({ k: 'ta', l: 'Total alkalinity', r: t.ta });
+  if (b.sanitizer !== 'bromine') list.push({ k: 'cya', l: 'Stabilizer (CYA)', r: t.cya });
+  list.push({ k: 'ch', l: 'Calcium hardness', r: t.ch, opt: true });
+  if (b.sanitizer === 'salt') list.push({ k: 'salt', l: 'Salt', r: t.salt, opt: true });
+  if (b.sanitizer !== 'bromine') list.push({ k: 'cc', l: 'Combined chlorine', r: { min: 0, max: 0.5, target: 0 }, opt: true });
+  return list;
+}
+
+function rangeFor(b, f) {
+  if (f.k !== 'fc') return f.r;
+  const cya = Number(testDraft.cya ?? '') || Number(testsOf(b)[0]?.cya) || C.targetsFor(b).cya.target;
+  return C.fcTargets(b, cya);
+}
+
+function renderTest() {
+  const b = active();
+  const prev = testsOf(b)[0];
+  const fields = fieldsFor(b);
+  view.innerHTML = `
+    <header class="nav"><button class="back" id="back" type="button">${I.back}Today</button><span class="nav-title">Test water</span><span></span></header>
+    <div class="summary"><h1>${esc(b.name)}</h1>
+      <p>Tap the colour that matches each pad on your strip, or type the number. Skip anything you didn't test.</p></div>
+    <form class="group" id="testForm" novalidate onsubmit="return false">
+      ${fields.map(f => readingBlock(b, f, prev)).join('')}
+    </form>
+    <p class="foot">Strip colours vary by brand. If yours look different, go by the chart on your bottle and use + and −.</p>
+    <div class="actionbar"><div class="actionbar-inner">
+      <button class="btn" id="calc" type="button">Get dosing plan</button>
+      <p class="meta" id="count" aria-live="polite"></p></div></div>
+  `;
+  view.querySelector('#back').onclick = () => go('today');
+  fields.forEach(f => wireReading(b, f));
+  updateCount(fields);
+  view.querySelector('#calc').onclick = () => {
+    const test = {};
+    for (const f of fields) { const v = testDraft[f.k]; if (v !== undefined && v !== '' && Number.isFinite(Number(v))) test[f.k] = Number(v); }
+    if (!Object.keys(test).length) { view.querySelector('.r-num input').focus(); return; }
+    const plan = C.makePlan(b, test);
+    test.at = Date.now();
+    test.statuses = Object.fromEntries(plan.readings.map(r => [r.key, r.status]));
+    test.done = {};
+    (state.tests[b.id] ||= []).unshift(test);
+    state.tests[b.id] = state.tests[b.id].slice(0, 200);
+    save();
+    testDraft = {};
+    current = { test, plan, from: 'today' };
+    go('plan');
+  };
+}
+
+function readingBlock(b, f, prev) {
+  const s = STRIPS[f.k];
+  const r = rangeFor(b, f);
+  const v = testDraft[f.k] ?? '';
+  const u = unitOf(f.k);
+  const ph = prev && prev[f.k] !== undefined ? fmtNum(f.k, prev[f.k]) : '–';
+  return `<section class="reading" data-k="${f.k}">
+    <div class="r-head"><span class="r-label" id="lbl-${f.k}">${esc(f.l)}${f.opt ? '<span class="opt">optional</span>' : ''}</span>
+      <span class="r-ideal" data-ideal>${idealText(f.k, v, r)}</span></div>
+    <div class="r-value">
+      <button class="stepper" type="button" data-d="-1" aria-label="Lower ${esc(f.l)}">${I.minus}</button>
+      <label class="r-num"><input type="text" inputmode="decimal" autocomplete="off" aria-labelledby="lbl-${f.k}" name="${f.k}" value="${esc(v === '' ? '' : fmtNum(f.k, v))}" placeholder="${esc(ph)}">${u ? `<span class="unit">${u}</span>` : ''}</label>
+      <button class="stepper" type="button" data-d="1" aria-label="Raise ${esc(f.l)}">${I.plus}</button>
+    </div>
+    ${s.pads ? `<div class="strip" role="group" aria-label="${esc(f.l)} strip colours">${s.pads.map(([pv, col]) => `<button type="button" class="pad${r && pv >= r.min && pv <= r.max ? ' ideal' : ''}" data-v="${pv}" style="--c:${col}" aria-pressed="${v !== '' && Number(v) === pv}" aria-label="${fmtNum(f.k, pv)}${u ? ' ' + u : ''}"><span class="sw"></span><span class="pv">${fmtNum(f.k, pv)}</span></button>`).join('')}</div>` : ''}
+  </section>`;
+}
+
+function idealText(k, v, r) {
+  if (!r) return '';
+  const u = unitOf(k);
+  if (v === '' || v === undefined || !Number.isFinite(Number(v))) return `Ideal ${r.min}–${r.max}${u ? ' ' + u : ''}`;
+  const st = C.status(Number(v), r);
+  return `<span class="pill ${st}">${STATUS_LABEL[st]}</span>`;
+}
+
+function wireReading(b, f) {
+  const sec = view.querySelector(`.reading[data-k="${f.k}"]`);
+  const input = sec.querySelector('input');
+  const s = STRIPS[f.k];
+  const fit = () => { input.style.width = `${Math.max(1.2, (input.value || input.placeholder || '').length * 0.62 + 0.3)}em`; };
+  fit();
+  const refresh = () => {
+    const v = testDraft[f.k];
+    fit();
+    sec.querySelector('[data-ideal]').innerHTML = idealText(f.k, v ?? '', rangeFor(b, f));
+    sec.querySelectorAll('.pad').forEach(p => p.setAttribute('aria-pressed', String(v !== undefined && v !== '' && Number(v) === Number(p.dataset.v))));
+    if (f.k === 'cya') { // chlorine target depends on stabilizer
+      const fc = fieldsFor(b).find(x => x.k === 'fc');
+      const fsec = view.querySelector('.reading[data-k="fc"]');
+      if (fc && fsec) {
+        const rr = rangeFor(b, fc);
+        fsec.querySelector('[data-ideal]').innerHTML = idealText('fc', testDraft.fc ?? '', rr);
+        fsec.querySelectorAll('.pad').forEach(p => p.classList.toggle('ideal', Number(p.dataset.v) >= rr.min && Number(p.dataset.v) <= rr.max));
+      }
+    }
+    updateCount(fieldsFor(b));
+  };
+  const setVal = (n) => {
+    if (n === '') { delete testDraft[f.k]; input.value = ''; refresh(); return; }
+    const lo = s.min ?? 0, hi = s.max ?? 99999;
+    n = Math.max(lo, Math.min(hi, Math.round(n / s.step) * s.step));
+    n = Math.round(n * 100) / 100;
+    testDraft[f.k] = n; input.value = fmtNum(f.k, n); refresh();
+  };
+  input.addEventListener('input', () => {
+    const raw = input.value.replace(',', '.').trim();
+    if (raw === '') { delete testDraft[f.k]; refresh(); return; }
+    const n = Number(raw);
+    if (Number.isFinite(n)) { testDraft[f.k] = n; refresh(); }
+  });
+  input.addEventListener('blur', () => { if (testDraft[f.k] !== undefined) setVal(Number(testDraft[f.k])); });
+  sec.querySelectorAll('.stepper').forEach(btn => btn.addEventListener('click', () => {
+    const cur = testDraft[f.k];
+    const r = rangeFor(b, f);
+    if (cur === undefined || cur === '') {
+      const prev = testsOf(b)[0]?.[f.k];
+      setVal(prev !== undefined ? Number(prev) : (r?.target ?? (s.pads ? s.pads[0][0] : 0)));
+    } else setVal(Number(cur) + Number(btn.dataset.d) * s.step);
+  }));
+  sec.querySelectorAll('.pad').forEach(p => p.addEventListener('click', () => {
+    const pv = Number(p.dataset.v);
+    if (testDraft[f.k] !== undefined && Number(testDraft[f.k]) === pv) setVal('');
+    else setVal(pv);
+  }));
+}
+
+function updateCount(fields) {
+  const n = fields.filter(f => testDraft[f.k] !== undefined && testDraft[f.k] !== '').length;
+  const el = view.querySelector('#count');
+  if (el) el.textContent = n ? `${n} of ${fields.length} readings entered` : 'Enter at least one reading';
+  const btn = view.querySelector('#calc');
+  if (btn) btn.disabled = n === 0;
+}
+
+// ---------- plan ----------
+function renderPlan() {
+  const b = active();
+  if (!current) return go('today');
+  const { plan, test } = current;
+  test.done ||= {};
+  const steps = plan.steps;
+  const doneN = steps.filter((_, i) => test.done[i]).length;
+  const rs = uniqReadings(plan.readings);
+  const lastDoneAt = Math.max(0, ...Object.values(test.done));
+  const nextIdx = steps.findIndex((_, i) => !test.done[i]);
+  const waitLeft = lastDoneAt ? lastDoneAt + WAIT_MS - Date.now() : 0;
+  const backLabel = current.from === 'history' ? 'History' : 'Today';
+
+  const head = steps.length
+    ? `<div class="summary"><p class="eyebrow">${esc(fmtWhen(test.at))}</p>
+        <h1>${doneN === steps.length ? 'All done' : `${steps.length} step${steps.length === 1 ? '' : 's'} to balance`}</h1>
+        <p>${doneN === steps.length ? 'Retest in a few hours to check the result.' : 'Do them in order. Tick each one off as you add it.'}</p>
+        <div class="progress" aria-label="${doneN} of ${steps.length} done">${steps.map((_, i) => `<i class="${test.done[i] ? 'on' : ''}"></i>`).join('')}</div></div>`
+    : `<div class="balanced"><span class="ring">${I.check}</span><h2>Your water is balanced</h2>
+        <p>Nothing to add. Test again ${b.type === 'spa' ? 'in a few days, or after a busy soak' : 'in a few days'}.</p></div>`;
+
+  view.innerHTML = `
+    <header class="nav"><button class="back" id="back" type="button">${I.back}${backLabel}</button><span class="nav-title">Dosing plan</span><span></span></header>
+    ${head}
+    ${plan.warnings.map(w => `<div class="callout warn">${I.alert}<span>${esc(w)}</span></div>`).join('')}
+    ${steps.length ? `<section class="sec" aria-label="Steps">${steps.map((s, i) => stepCard(s, i, test, i === nextIdx && waitLeft > 0 ? waitLeft : 0)).join('')}</section>
+      <div class="callout">${I.shield}<span><strong>Safety</strong>Pump running, cover open. One chemical at a time, 30 minutes apart. Never mix chemicals in a bucket. Gloves and eye protection for acid and shock.</span></div>` : ''}
+    <section class="sec" aria-label="Readings">
+      <div class="sec-head"><h2>Readings</h2></div>
+      <div class="group">${rs.map(r => readingRow(r)).join('')}</div>
+    </section>
+    <div class="actionbar"><div class="actionbar-inner">
+      ${current.from === 'history' ? `<button class="btn" id="done" type="button">Done</button>`
+        : `<div style="display:flex;gap:10px"><button class="btn tinted" id="edit" type="button">Edit readings</button><button class="btn" id="done" type="button">Done</button></div>`}
+    </div></div>
+  `;
+  view.querySelector('#back').onclick = () => go(current.from === 'history' ? 'history' : 'today');
+  view.querySelector('#done').onclick = () => { const f = current.from; current = null; go(f === 'history' ? 'history' : 'today'); };
+  const ed = view.querySelector('#edit');
+  if (ed) ed.onclick = () => {
+    const list = state.tests[b.id] || [];
+    if (list[0] === test) { list.shift(); save(); }
+    testDraft = {};
+    for (const k of Object.keys(STRIPS)) if (test[k] !== undefined) testDraft[k] = test[k];
+    go('test');
+  };
+  view.querySelectorAll('.check').forEach(c => c.addEventListener('click', () => {
+    const i = Number(c.dataset.i);
+    if (test.done[i]) delete test.done[i]; else test.done[i] = Date.now();
+    save();
+    go('plan', { keepScroll: true });
+  }));
+}
+
+function stepCard(s, i, test, waitLeft) {
+  const done = !!test.done[i];
+  const km = s.amount ? C.kitchenMeasure(s.amount, s.productKey) : '';
+  const dose = s.amount
+    ? `<div class="dose"><b>${esc(km || C.formatAmount(s.amount))}</b><span>${km ? esc(C.formatAmount(s.amount)) + ' · ' : ''}${esc(s.product)}</span></div>` : '';
+  const readyAt = new Date(Date.now() + waitLeft).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return `<article class="step${done ? ' done' : ''}">
+    <button class="check" type="button" data-i="${i}" aria-pressed="${done}" aria-label="${done ? 'Mark not added' : 'Mark added'}: ${esc(s.title)}">${I.check}</button>
+    <div class="s-title"><span>${esc(s.title)}</span>${s.half ? '<span class="pill info">In 2 parts</span>' : ''}</div>
+    ${waitLeft > 0 && !done ? `<div class="wait">${I.clock}Wait until ${esc(readyAt)} so the last one can mix in</div>` : ''}
+    ${done ? `<div class="donestamp">Added at ${esc(new Date(test.done[i]).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</div>` : ''}
+    <div class="body detail-wrap">
+      ${dose}
+      <p>${esc(s.detail)}</p>
+      ${s.sideEffect ? `<p class="note">${esc(s.sideEffect)}</p>` : ''}
+      ${s.note ? `<p class="note">${esc(s.note)}</p>` : ''}
+    </div>
+  </article>`;
+}
+
+// ---------- history ----------
+function sparkline(points, range, label, unit) {
+  if (points.length < 2) return '';
+  const w = 300, h = 64, pad = 5;
+  const vals = points.map(p => p.v);
+  const lo = Math.min(range.min, ...vals), hi = Math.max(range.max, ...vals);
+  const x = i => pad + (i * (w - 2 * pad)) / (points.length - 1);
+  const y = v => h - pad - ((v - lo) / (hi - lo || 1)) * (h - 2 * pad);
+  const pts = points.map((p, i) => [x(i), y(p.v)]);
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${h} L${pts[0][0].toFixed(1)},${h} Z`;
+  const last = points[points.length - 1];
+  return `<figure class="spark"><figcaption>${esc(label)} <b>${esc(last.v)}${unit ? ' <small style="font-size:12px;font-weight:500;color:var(--ink-3)">' + unit + '</small>' : ''}</b></figcaption>
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(label)} over your last ${points.length} tests">
+      <rect x="0" y="${y(range.max).toFixed(1)}" width="${w}" height="${Math.max(1, y(range.min) - y(range.max)).toFixed(1)}" class="band"/>
+      <path d="${area}" class="area"/><path d="${line}" class="line"/>
+      <circle cx="${pts[pts.length - 1][0].toFixed(1)}" cy="${pts[pts.length - 1][1].toFixed(1)}" r="4" class="end"/></svg></figure>`;
+}
+
+function renderHistory() {
+  const b = active();
+  const all = testsOf(b);
+  const list = isPremium() ? all : all.slice(0, FREE_HISTORY);
+  const t = C.targetsFor(b);
+  const san = b.sanitizer === 'bromine' ? 'br' : 'fc';
+  const sanRange = san === 'br' ? t.br : C.fcTargets(b, Number(all[0]?.cya) || t.cya.target);
+  const series = k => all.slice(0, 20).reverse().filter(x => x[k] !== undefined).map(x => ({ v: x[k] }));
+
+  const charts = all.length >= 2
+    ? (isPremium()
+      ? `<section class="sec"><div class="sec-head"><h2>Trends</h2></div><div class="group charts">
+          ${sparkline(series(san), sanRange, san === 'br' ? 'Bromine' : 'Free chlorine', 'ppm')}${sparkline(series('ph'), t.ph, 'pH', '')}${sparkline(series('ta'), t.ta, 'Total alkalinity', 'ppm')}</div></section>`
+      : `<button class="lockcard" id="lockCharts" type="button"><span class="ic">${I.chart}</span><span><strong>See your trends</strong><span>Chlorine, pH and alkalinity over time, with Premium.</span></span>${I.chevRight}</button>`)
+    : '';
+
+  // group by month
+  let rows = '', month = '';
+  list.forEach((x, i) => {
+    const m = new Date(x.at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    if (m !== month) { if (month) rows += '</div>'; rows += `<p class="month">${esc(m)}</p><div class="group">`; month = m; }
+    const st = x.statuses || {};
+    const off = Object.values(st).filter(v => v !== 'ok').length;
+    rows += `<button class="hrow" type="button" data-i="${i}">
+      <span class="when">${esc(fmtWhen(x.at))}</span>
+      <span class="pill ${off ? 'low' : 'ok'}">${off ? `${off} off` : 'Balanced'}</span>${I.chevRight}
+      <span class="vals">${Object.keys(SHORT).filter(k => x[k] !== undefined).map(k => `<span>${SHORT[k]} <b class="${st[k] || 'ok'}">${esc(fmtNum(k, x[k]))}</b></span>`).join('')}</span>
+    </button>`;
+  });
+  if (month) rows += '</div>';
+
+  view.innerHTML = `
+    <header class="lt"><p class="eyebrow">${esc(b.name)}</p><h1>History</h1></header>
+    ${list.length ? '' : `<div class="empty"><h2>No tests yet</h2><p>Every test you log is saved here, with the plan it gave you.</p><button class="btn" id="first" type="button">Test water</button></div>`}
+    ${charts}
+    ${list.length ? `<section class="sec" aria-label="Tests">${rows}</section>` : ''}
+    ${all.length > list.length ? `<button class="lockcard" id="lockHist" type="button"><span class="ic">${I.history}</span><span><strong>${all.length - list.length} older test${all.length - list.length === 1 ? '' : 's'}</strong><span>Free keeps your last ${FREE_HISTORY}. Premium keeps them all.</span></span>${I.chevRight}</button>` : ''}
+  `;
+  view.querySelectorAll('.lockcard').forEach(el => el.onclick = () => premiumSheet());
+  view.querySelectorAll('.hrow').forEach(el => el.onclick = () => {
+    const x = list[Number(el.dataset.i)];
+    current = { test: x, plan: C.makePlan(b, x), from: 'history' };
+    go('plan');
+  });
+  const f = view.querySelector('#first'); if (f) f.onclick = () => { testDraft = {}; go('test'); };
 }
 
 // ---------- setup ----------
-function seg(name, value, options) {
-  return `<div class="seg" role="group" data-seg="${name}">${options.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(v) === String(value)}">${l}</button>`).join('')}</div>`;
+function segHtml(name, value, options) {
+  return `<div class="seg" role="group" data-seg="${name}">${options.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(v) === String(value)}">${esc(l)}</button>`).join('')}</div>`;
 }
-function selectBox(name, value, options) {
-  return `<select class="input" name="${name}">${options.map(([v, l]) => `<option value="${v}"${String(v) === String(value) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+function selectHtml(name, value, options, id) {
+  return `<select name="${name}" id="${id || 's-' + name}">${options.map(([v, l]) => `<option value="${v}"${String(v) === String(value) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+}
+function miniStep(name, value, label) {
+  return `<div class="mini-step" data-mini="${name}"><button type="button" data-d="-1" aria-label="Fewer ${esc(label)}">${I.minus}</button><output aria-live="polite">${esc(value)}</output><button type="button" data-d="1" aria-label="More ${esc(label)}">${I.plus}</button></div>`;
 }
 
 function renderSetup() {
   const b = draft;
+  const onboard = screen === 'onboard';
   const spa = b.type === 'spa';
   const sanOpts = spa ? [['chlorine', 'Chlorine'], ['bromine', 'Bromine']] : [['chlorine', 'Chlorine'], ['salt', 'Salt system']];
   if (!sanOpts.find(o => o[0] === b.sanitizer)) b.sanitizer = 'chlorine';
   const clOpts = Object.entries(C.PRODUCTS.chlorine).map(([k, p]) => [k, p.label]);
   const acidOpts = Object.entries(C.PRODUCTS.acid).map(([k, p]) => [k, p.label]);
   const caOpts = Object.entries(C.PRODUCTS.calcium).map(([k, p]) => [k, p.label]);
-  const pctLabel = b.chlorineProduct === 'liquid' || b.chlorineProduct === 'bleach' ? 'Strength (%)' : 'Available chlorine (%)';
+  const hasTargets = Object.values(b.targets || {}).some(v => v !== '' && v !== undefined);
 
   view.innerHTML = `
-    <div><h1>${b.isNew ? (state.bodies.length ? 'Add water' : 'Set up your water') : 'Setup'}</h1>
-    <p class="sub">Doses depend on how much water you have and which products you use. Set this once.</p></div>
-    <form class="card" id="setupForm" novalidate>
-      <div class="field"><label for="f-name">Name</label><input id="f-name" type="text" name="name" value="${esc(b.name)}" maxlength="40" autocomplete="off"></div>
-      <div class="field"><span class="lbl">Type</span>${seg('type', b.type, [['spa', 'Hot tub / spa'], ['pool', 'Pool']])}</div>
-      <div class="field"><label for="f-gal">Volume (US gallons)</label>
-        <input id="f-gal" type="number" inputmode="decimal" name="gallons" value="${esc(b.gallons)}" placeholder="${spa ? 'e.g. 400' : 'e.g. 15000'}">
-        <details class="help"><summary>Help me work it out</summary>
-          <div class="field"><span class="lbl">Shape</span>${seg('shape', b._shape || 'rect', [['rect', 'Rectangle'], ['round', 'Round'], ['oval', 'Oval']])}</div>
-          <div class="grid2" style="margin-top:10px">
-            ${(b._shape || 'rect') === 'round'
-              ? `<div class="field"><label for="v-d">Diameter (ft)</label><input id="v-d" type="number" inputmode="decimal" data-v="d"></div>`
-              : `<div class="field"><label for="v-l">Length (ft)</label><input id="v-l" type="number" inputmode="decimal" data-v="l"></div>
-                 <div class="field"><label for="v-w">Width (ft)</label><input id="v-w" type="number" inputmode="decimal" data-v="w"></div>`}
-            <div class="field"><label for="v-s">Shallow depth (ft)</label><input id="v-s" type="number" inputmode="decimal" data-v="s"></div>
-            <div class="field"><label for="v-p">Deep depth (ft)</label><input id="v-p" type="number" inputmode="decimal" data-v="p"></div>
-          </div>
-          <p class="sub" id="volOut" aria-live="polite"></p>
-        </details>
-      </div>
-      ${spa ? '' : `<div class="field"><span class="lbl">Surface</span>${seg('surface', b.surface, [['plaster', 'Plaster / pebble'], ['vinyl', 'Vinyl'], ['fiberglass', 'Fiberglass']])}</div>`}
-      <div class="field"><span class="lbl">Sanitizer</span>${seg('sanitizer', b.sanitizer, sanOpts)}</div>
-      ${spa ? `<div class="field"><label for="f-soaks">Soaks per week</label><input id="f-soaks" type="number" inputmode="numeric" name="soaksPerWeek" value="${esc(b.soaksPerWeek)}" placeholder="e.g. 6"><span class="hint">Add up every person, every soak. Two people three times a week is 6. Used to tell you when to change the water.</span></div>` : ''}
-      <div class="field"><label for="f-every">Test every (days)</label><input id="f-every" type="number" inputmode="numeric" name="testEveryDays" value="${esc(b.testEveryDays)}"></div>
-    </form>
+    ${onboard
+      ? `<header class="lt"><p class="eyebrow">Welcome to TubWise</p><h1>What are we looking after?</h1></header>`
+      : b.isNew
+        ? `<header class="nav"><button class="back" id="cancel" type="button">${I.back}Back</button><span class="nav-title">Add water</span><span></span></header>`
+        : `<header class="lt"><p class="eyebrow">Setup</p><h1><button class="title-switch" id="switch" type="button" aria-haspopup="dialog">${esc(b.name)}${I.chevDown}</button></h1></header>`}
 
-    <form class="card" id="prodForm" novalidate>
-      <h2>Your products</h2>
-      ${b.sanitizer === 'bromine' ? `
-      <div class="grid2">
-        <div class="field"><label>Bromine shock</label>${selectBox('bromineShock', b.bromineShock || 'mps', [['mps', 'Non-chlorine shock (MPS)'], ['bleach', 'Unscented bleach'], ['liquid', 'Liquid chlorine'], ['dichlor', 'Dichlor granules']])}</div>
-        ${(b.bromineShock || 'mps') === 'mps' ? '<div></div>' : `<div class="field"><label for="f-bsp">Strength (%)</label><input id="f-bsp" type="number" inputmode="decimal" name="bromineShockPct" value="${esc(b.bromineShockPct)}"></div>`}
-      </div>` : `
-      <div class="grid2">
-        <div class="field"><label>Chlorine</label>${selectBox('chlorineProduct', b.chlorineProduct, clOpts)}</div>
-        <div class="field"><label for="f-clp">${pctLabel}</label><input id="f-clp" type="number" inputmode="decimal" name="chlorinePct" value="${esc(b.chlorinePct)}"></div>
-      </div>
-      <p class="sub">${esc(C.PRODUCTS.chlorine[b.chlorineProduct].note)}</p>`}
-      <div class="grid2">
-        <div class="field"><label>pH down</label>${selectBox('acidProduct', b.acidProduct, acidOpts)}</div>
-        ${b.acidProduct === 'muriatic' ? `<div class="field"><label for="f-ap">Acid strength (%)</label>${selectBox('acidPct', b.acidPct, [[31.45, '31.45%'], [14.5, '14.5%']])}</div>` : '<div></div>'}
-      </div>
-      <div class="field"><label>Calcium increaser</label>${selectBox('calciumProduct', b.calciumProduct, caOpts)}</div>
-    </form>
+    ${onboard || b.isNew ? `<div class="typepick" data-seg="type">
+      <button type="button" data-v="spa" aria-pressed="${spa}">${I.tub}<strong>Hot tub or spa</strong><span>Small volume, hot water, fast changes</span></button>
+      <button type="button" data-v="pool" aria-pressed="${!spa}">${I.pool}<strong>Pool</strong><span>Plaster, vinyl or fiberglass</span></button>
+    </div>` : ''}
 
-    <form class="card" id="targetForm" novalidate>
-      <details class="help" style="border:0;padding:0"${Object.values(b.targets || {}).some(v => v !== '' && v !== undefined) ? ' open' : ''}><summary>Your preferred targets (optional)</summary>
-        <p class="sub" style="margin-bottom:10px">Leave blank to use the standard targets. Your numbers are kept inside the safe range.</p>
-        <div class="grid2">${targetFields(b).map(f => `<div class="field"><label for="g-${f.k}">${f.l}</label><input id="g-${f.k}" type="number" inputmode="decimal" data-t="${f.k}" value="${esc(b.targets?.[f.k] ?? '')}" placeholder="${esc(f.d)}"></div>`).join('')}</div>
-      </details>
-    </form>
+    <section class="sec"><div class="sec-head"><h2>Water</h2></div>
+      <form class="group" id="setupForm" novalidate onsubmit="return false">
+        <div class="row"><label for="f-name">Name</label><input id="f-name" type="text" name="name" value="${esc(b.name)}" maxlength="40" autocomplete="off"></div>
+        <div class="row"><label for="f-gal">Volume</label><span class="rv"><input id="f-gal" type="number" inputmode="decimal" name="gallons" value="${esc(b.gallons)}" placeholder="${spa ? '400' : '15000'}"><span class="suffix">gal</span></span></div>
+        <div class="row btnrow"><button class="link" type="button" id="calcVol">Not sure? Work out the volume</button></div>
+        ${!onboard && !b.isNew ? `<div class="row stack"><span class="rl">Type</span>${segHtml('type', b.type, [['spa', 'Hot tub'], ['pool', 'Pool']])}</div>` : ''}
+        ${spa ? '' : `<div class="row"><label for="s-surface">Surface</label>${selectHtml('surface', b.surface, [['plaster', 'Plaster or pebble'], ['vinyl', 'Vinyl'], ['fiberglass', 'Fiberglass']])}</div>`}
+        <div class="row stack"><span class="rl">Sanitizer</span>${segHtml('sanitizer', b.sanitizer, sanOpts)}</div>
+      </form>
+    </section>
 
-    <button class="btn" id="saveBody" type="button">${b.isNew ? 'Save and test water' : 'Save changes'}</button>
-    ${!b.isNew && state.bodies.length ? `<button class="btn danger" id="delBody" type="button">Delete ${esc(b.name)}</button>` : ''}
-    <p class="sub">TubWise gives guidance based on standard water chemistry. Always read the product label, and add chemicals one at a time.</p>
+    <section class="sec"><div class="sec-head"><h2>Routine</h2></div>
+      <div class="group">
+        <div class="row"><span class="rl">Test every</span>${miniStep('testEveryDays', b.testEveryDays, 'days')}<span class="suffix">days</span></div>
+        ${spa ? `<div class="row"><span class="rl">Soaks a week</span>${miniStep('soaksPerWeek', b.soaksPerWeek || 6, 'soaks')}</div>` : ''}
+      </div>
+      ${spa ? '<p class="foot">Count every person, every soak. Two people three times a week is 6. This sets when to change the water.</p>' : ''}
+    </section>
+
+    <section class="sec"><div class="sec-head"><h2>Your products</h2></div>
+      <form class="group" id="prodForm" novalidate onsubmit="return false">
+        ${b.sanitizer === 'bromine' ? `
+          <div class="row"><label for="s-bromineShock">Bromine boost</label>${selectHtml('bromineShock', b.bromineShock || 'mps', [['mps', 'Non-chlorine shock'], ['bleach', 'Unscented bleach'], ['liquid', 'Liquid chlorine'], ['dichlor', 'Dichlor granules']])}</div>
+          ${(b.bromineShock || 'mps') === 'mps' ? '' : `<div class="row"><label for="f-bsp">Strength</label><span class="rv"><input id="f-bsp" type="number" inputmode="decimal" name="bromineShockPct" value="${esc(b.bromineShockPct)}"><span class="suffix">%</span></span></div>`}`
+        : `
+          <div class="row"><label for="s-chlorineProduct">Chlorine</label>${selectHtml('chlorineProduct', b.chlorineProduct, clOpts)}</div>
+          <div class="row"><label for="f-clp">Strength</label><span class="rv"><input id="f-clp" type="number" inputmode="decimal" name="chlorinePct" value="${esc(b.chlorinePct)}"><span class="suffix">%</span></span></div>`}
+        <div class="row"><label for="s-acidProduct">pH down</label>${selectHtml('acidProduct', b.acidProduct, acidOpts)}</div>
+        ${b.acidProduct === 'muriatic' ? `<div class="row"><label for="s-acidPct">Acid strength</label>${selectHtml('acidPct', b.acidPct, [[31.45, '31.45%'], [14.5, '14.5%']])}</div>` : ''}
+        <div class="row"><label for="s-calciumProduct">Calcium up</label>${selectHtml('calciumProduct', b.calciumProduct, caOpts)}</div>
+      </form>
+      ${b.sanitizer === 'bromine' ? '' : `<p class="foot">${esc(C.PRODUCTS.chlorine[b.chlorineProduct].note)}</p>`}
+    </section>
+
+    ${onboard ? '' : `<section class="sec"><div class="sec-head"><h2>Preferred targets</h2><button class="link" type="button" id="tgToggle">${hasTargets ? 'Hide' : 'Customize'}</button></div>
+      <form class="group" id="targetForm" novalidate onsubmit="return false" ${hasTargets ? '' : 'hidden'}>
+        ${targetFields(b).map(f => `<div class="row"><label for="g-${f.k}">${esc(f.l)}</label><span class="rv"><input id="g-${f.k}" type="number" inputmode="decimal" data-t="${f.k}" value="${esc(b.targets?.[f.k] ?? '')}" placeholder="${esc(f.d)}">${f.k === 'ph' ? '' : '<span class="suffix">ppm</span>'}</span></div>`).join('')}
+      </form>
+      <p class="foot">Leave blank for the standard targets. Your numbers are kept inside the safe range.</p></section>`}
+
+    ${!onboard && !b.isNew ? `<button class="btn danger" id="delBody" type="button">Delete ${esc(b.name)}</button>` : ''}
+    <p class="foot">TubWise gives guidance based on standard water chemistry. Always read the product label and add one chemical at a time.</p>
+
+    ${onboard || b.isNew || isDirty() ? `<div class="actionbar"><div class="actionbar-inner">
+      <button class="btn" id="saveBody" type="button">${onboard || b.isNew ? 'Save and continue' : 'Save changes'}</button>
+      <p class="meta" id="saveMsg" aria-live="polite"></p></div></div>` : ''}
   `;
+  document.body.dataset.screen = onboard || b.isNew ? 'onboard' : 'setup';
+  if (!onboard && !b.isNew && isDirty()) view.style.paddingBottom = 'calc(170px + var(--safe-b))'; else view.style.paddingBottom = '';
 
-  // seg buttons
-  view.querySelectorAll('[data-seg]').forEach(g => g.addEventListener('click', e => {
+  const sw = view.querySelector('#switch'); if (sw) sw.onclick = switcherSheet;
+  const cancel = view.querySelector('#cancel'); if (cancel) cancel.onclick = () => go('today');
+
+  view.querySelectorAll('[data-seg]').forEach(g => g.addEventListener('click', (e) => {
     const btn = e.target.closest('button'); if (!btn) return;
     readForms();
     const name = g.dataset.seg, v = btn.dataset.v;
-    if (name === 'shape') { draft._shape = v; renderSetup(); view.querySelector('details.help').open = true; return; }
     if (name === 'type' && v !== draft.type) {
       const keep = { id: draft.id, isNew: draft.isNew, name: draft.name };
       draft = Object.assign(defaults(v), keep);
@@ -154,35 +672,34 @@ function renderSetup() {
     } else draft[name] = v;
     renderSetup();
   }));
-  view.querySelectorAll('select.input').forEach(s => s.addEventListener('change', () => {
+  view.querySelectorAll('select').forEach(s => s.addEventListener('change', () => {
     readForms();
     if (s.name === 'chlorineProduct') draft.chlorinePct = C.PRODUCTS.chlorine[s.value].defaultPct;
     if (s.name === 'acidProduct') draft.acidPct = C.PRODUCTS.acid[s.value].defaultPct;
     if (s.name === 'bromineShock' && s.value !== 'mps') draft.bromineShockPct = C.PRODUCTS.chlorine[s.value].defaultPct;
     renderSetup();
   }));
-  // volume helper
-  const vol = () => {
-    const g = k => Number(view.querySelector(`[data-v="${k}"]`)?.value) || 0;
-    const avg = (g('s') + g('p')) / 2 || g('s') || g('p');
-    const shape = draft._shape || 'rect';
-    let gal = 0;
-    if (shape === 'round') gal = C.volumeRound(g('d'), avg);
-    else if (shape === 'oval') gal = C.volumeOval(g('l'), g('w'), avg);
-    else gal = C.volumeRect(g('l'), g('w'), avg);
-    const out = view.querySelector('#volOut');
-    if (gal > 0) {
-      const r = Math.round(gal / 50) * 50;
-      out.innerHTML = `About <strong>${r.toLocaleString()} gallons</strong>. <button type="button" class="btn link" id="useVol">Use this</button>`;
-      out.querySelector('#useVol').onclick = () => { view.querySelector('#f-gal').value = r; readForms(); };
-    } else out.textContent = '';
-  };
-  view.querySelectorAll('[data-v]').forEach(i => i.tagName === 'INPUT' && i.addEventListener('input', vol));
+  view.querySelectorAll('input').forEach(i => i.addEventListener('change', () => { readForms(); if (!onboard && !draft.isNew) renderSetupKeepFocus(); }));
+  view.querySelectorAll('[data-mini]').forEach(m => m.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
+    readForms();
+    const k = m.dataset.mini;
+    const lim = k === 'testEveryDays' ? [1, 30] : [1, 60];
+    draft[k] = Math.max(lim[0], Math.min(lim[1], (Number(draft[k]) || (k === 'soaksPerWeek' ? 6 : 3)) + Number(btn.dataset.d)));
+    renderSetup();
+  })));
+  const tg = view.querySelector('#tgToggle');
+  if (tg) tg.onclick = () => { const f = view.querySelector('#targetForm'); f.hidden = !f.hidden; tg.textContent = f.hidden ? 'Customize' : 'Hide'; };
+  view.querySelector('#calcVol').onclick = () => { readForms(); volumeSheet(); };
 
-  view.querySelector('#saveBody').onclick = () => {
+  const sb = view.querySelector('#saveBody');
+  if (sb) sb.onclick = () => {
     readForms();
     const gal = Number(draft.gallons);
-    if (!(gal > 0)) { const f = view.querySelector('#f-gal'); f.focus(); f.setCustomValidity('x'); view.querySelector('#volOut').textContent = 'Enter your volume in gallons, or work it out above.'; view.querySelector('details.help').open = true; return; }
+    if (!(gal > 0)) {
+      const f = view.querySelector('#f-gal'); f.focus();
+      view.querySelector('#saveMsg').textContent = 'Add your volume in gallons first, or work it out.';
+      return;
+    }
     const { isNew, _shape, ...clean } = draft;
     clean.name = (clean.name || '').trim() || (clean.type === 'spa' ? 'Hot tub' : 'Pool');
     clean.gallons = gal;
@@ -193,18 +710,43 @@ function renderSetup() {
     const i = state.bodies.findIndex(x => x.id === clean.id);
     if (i >= 0) state.bodies[i] = clean; else state.bodies.push(clean);
     state.activeId = clean.id; save();
-    lastPlan = null; go('test');
+    current = null;
+    view.style.paddingBottom = '';
+    go(isNew ? 'today' : 'setup');
   };
   const del = view.querySelector('#delBody');
   if (del) del.onclick = () => {
+    if (!confirmInline(del, `Tap again to delete ${draft.name} and its history`)) return;
     state.bodies = state.bodies.filter(x => x.id !== draft.id);
     delete state.tests[draft.id];
-    state.activeId = state.bodies[0]?.id || null; save(); go(state.activeId ? 'test' : 'setup');
+    state.activeId = state.bodies[0]?.id || null; save();
+    view.style.paddingBottom = '';
+    go(state.activeId ? 'today' : 'onboard');
   };
 }
 
+function renderSetupKeepFocus() {
+  const id = document.activeElement?.id;
+  renderSetup();
+  if (id) document.getElementById(id)?.focus();
+}
+
+function confirmInline(btn, msg) {
+  if (btn.dataset.armed) return true;
+  btn.dataset.armed = '1'; btn.textContent = msg;
+  setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = `Delete ${draft.name}`; } }, 4000);
+  return false;
+}
+
+function isDirty() {
+  if (!draft || draft.isNew) return false;
+  const a = active(); if (!a) return false;
+  const norm = (o) => JSON.stringify(Object.keys(o).filter(k => !k.startsWith('_') && k !== 'isNew').sort().map(k => [k, k === 'targets' ? JSON.stringify(Object.fromEntries(Object.entries(o.targets || {}).filter(([, v]) => v !== '' && v !== undefined))) : String(o[k] ?? '')]));
+  return norm(a) !== norm(draft);
+}
+
 function readForms() {
-  view.querySelectorAll('#setupForm input[name], #prodForm input[name], #prodForm select[name]').forEach(el => { draft[el.name] = el.value; });
+  view.querySelectorAll('#setupForm input[name], #prodForm input[name], #setupForm select[name], #prodForm select[name]').forEach(el => { draft[el.name] = el.value; });
   draft.targets = draft.targets || {};
   view.querySelectorAll('#targetForm [data-t]').forEach(el => { draft.targets[el.dataset.t] = el.value; });
 }
@@ -218,208 +760,47 @@ function targetFields(b) {
   return f;
 }
 
-// ---------- test ----------
-function fieldsFor(b) {
-  const t = C.targetsFor(b);
-  const list = [];
-  if (b.sanitizer === 'bromine') list.push({ k: 'br', l: 'Bromine', r: t.br });
-  else { list.push({ k: 'fc', l: 'Free chlorine', r: null }); list.push({ k: 'cc', l: 'Combined chlorine', r: { min: 0, max: 0.5 }, opt: true }); }
-  list.push({ k: 'ph', l: 'pH', r: t.ph, step: '0.1' });
-  list.push({ k: 'ta', l: 'Alkalinity (TA)', r: t.ta });
-  list.push({ k: 'ch', l: 'Calcium (CH)', r: t.ch, opt: true });
-  if (b.sanitizer !== 'bromine') list.push({ k: 'cya', l: 'Stabilizer (CYA)', r: t.cya });
-  if (b.sanitizer === 'salt') list.push({ k: 'salt', l: 'Salt', r: t.salt, opt: true });
-  return list;
-}
-
-function renderTest() {
-  const b = active();
-  const prev = (state.tests[b.id] || [])[0];
-  const last = lastPlan?.test || {};
-  const fields = fieldsFor(b);
-  const fc = C.fcTargets(b, Number(last.cya ?? prev?.cya) || C.targetsFor(b).cya.target);
-  view.innerHTML = `
-    ${careCard(b, prev)}
-    <div><h1>Test ${esc(b.name)}</h1><p class="sub">${Number(b.gallons).toLocaleString()} gallons · ${b.type === 'spa' ? 'hot tub' : b.surface + ' pool'} · ${b.sanitizer}. Enter what you measured; leave blanks for anything you didn't test.</p></div>
-    <form class="card" id="testForm" novalidate>
-      <div class="grid2">
-        ${fields.map(f => {
-          const range = f.k === 'fc' ? `${fc.min}–${fc.max}` : f.r ? `${f.r.min}–${f.r.max}` : '';
-          const v = last[f.k] ?? '';
-          return `<div class="field reading"><label for="t-${f.k}">${f.l}${f.opt ? ' <span class="hint">(optional)</span>' : ''}</label>
-            <input id="t-${f.k}" type="number" inputmode="decimal" step="${f.step || 'any'}" name="${f.k}" value="${esc(v)}" placeholder="${prev && prev[f.k] !== undefined && prev[f.k] !== '' ? esc(prev[f.k]) : ''}">
-            <span class="range">${range ? 'Ideal ' + range + (f.k === 'ph' ? '' : ' ppm') : ''}</span></div>`;
-        }).join('')}
-      </div>
-    </form>
-    <button class="btn" id="calc" type="button">Get my dosing plan</button>
-    ${prev ? `<p class="sub">Faded numbers are your last test from ${fmtDate(prev.at)}.</p>` : ''}
-  `;
-  const rf = view.querySelector('#refilled');
-  if (rf) rf.onclick = () => { b.lastRefill = Date.now(); save(); renderTest(); };
-  view.querySelector('#calc').onclick = () => {
-    const test = {};
-    view.querySelectorAll('#testForm input').forEach(i => { if (i.value !== '') test[i.name] = Number(i.value); });
-    if (!Object.keys(test).length) { view.querySelector('input').focus(); return; }
-    const plan = C.makePlan(b, test);
-    test.at = Date.now();
-    test.statuses = Object.fromEntries(plan.readings.map(r => [r.key, r.status]));
-    (state.tests[b.id] ||= []).unshift(test);
-    state.tests[b.id] = state.tests[b.id].slice(0, 200);
-    save();
-    lastPlan = { test, plan };
-    go('plan');
-  };
-}
-
-function daysFromNow(ts) { return Math.round((ts - Date.now()) / 86400000); }
-function careCard(b, prev) {
-  const rows = [];
-  const every = Number(b.testEveryDays) || (b.type === 'spa' ? 3 : 7);
-  if (prev) {
-    const d = daysFromNow(prev.at + every * 86400000);
-    rows.push(`<div class="care-row"><span>Next test</span><strong class="${d < 0 ? 'late' : ''}">${d > 1 ? `in ${d} days` : d === 1 ? 'tomorrow' : d === 0 ? 'today' : `${-d} day${d === -1 ? '' : 's'} late`}</strong></div>`);
-  }
-  if (b.type === 'spa') {
-    const days = C.waterChangeDays(b.gallons, b.soaksPerWeek);
-    if (b.lastRefill) {
-      const d = daysFromNow(b.lastRefill + days * 86400000);
-      rows.push(`<div class="care-row"><span>Change the water</span><strong class="${d < 0 ? 'late' : ''}">${d > 0 ? `in ${d} days` : d === 0 ? 'today' : `${-d} days late`}</strong></div>
-        <p class="sub">Every ${days} days at ${esc(b.soaksPerWeek)} soaks a week. <button class="btn link" id="refilled" type="button">I refilled it today</button></p>`);
-    } else {
-      rows.push(`<div class="care-row"><span>Change the water</span><strong>every ${days} days</strong></div>
-        <p class="sub">Based on ${esc(b.soaksPerWeek)} soaks a week. <button class="btn link" id="refilled" type="button">I refilled it today</button></p>`);
-    }
-  }
-  return rows.length ? `<section class="card care" aria-label="Care schedule">${rows.join('')}</section>` : '';
-}
-
-// ---------- premium ----------
-function showPremium(reason) {
-  let d = document.getElementById('premium');
-  if (!d) { d = document.createElement('dialog'); d.id = 'premium'; document.body.appendChild(d); }
-  d.innerHTML = `
-    <div class="sheet">
-      <h2>TubWise Premium</h2>
-      ${reason ? `<p class="sub">${esc(reason)}</p>` : ''}
-      <ul class="perks">
-        <li>Hot tub <em>and</em> pool, or as many as you own</li>
-        <li>Full test history with trend charts</li>
-        <li>Reminders to test, shock and change the water</li>
-        <li>Sync across your iPhone and iPad</li>
-      </ul>
-      <p class="price">$9.99 a year after a 7-day free trial</p>
-      <button class="btn" id="pStart" type="button">Start free trial</button>
-      <p class="sub" id="pNote" aria-live="polite"></p>
-      <button class="btn link" id="pClose" type="button">Not now</button>
-    </div>`;
-  d.querySelector('#pClose').onclick = () => d.close();
-  d.querySelector('#pStart').onclick = () => {
-    // App Store purchase goes here (RevenueCat). The web preview can only simulate it.
-    d.querySelector('#pNote').innerHTML = 'Purchases open with the App Store release. <button class="btn link" id="pPreview" type="button">Unlock a preview on this device</button>';
-    d.querySelector('#pPreview').onclick = () => { state.premiumPreview = true; save(); d.close(); go(tab); };
-  };
-  d.showModal();
-}
-
-function sparkline(points, range, label) {
-  if (points.length < 2) return '';
-  const w = 300, h = 70, pad = 6;
-  const vals = points.map(p => p.v);
-  const lo = Math.min(range.min, ...vals), hi = Math.max(range.max, ...vals);
-  const x = i => pad + (i * (w - 2 * pad)) / (points.length - 1);
-  const y = v => h - pad - ((v - lo) / (hi - lo || 1)) * (h - 2 * pad);
-  const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
-  const band = `<rect x="0" y="${y(range.max).toFixed(1)}" width="${w}" height="${(y(range.min) - y(range.max)).toFixed(1)}" class="band"/>`;
-  const last = points[points.length - 1];
-  return `<figure class="spark"><figcaption>${esc(label)} <span>${esc(last.v)}</span></figcaption>
-    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)} trend">${band}<path d="${path}" class="line"/><circle cx="${x(points.length - 1).toFixed(1)}" cy="${y(last.v).toFixed(1)}" r="3.5" class="end"/></svg></figure>`;
-}
-
-// ---------- plan ----------
-function renderPlan() {
-  const b = active();
-  if (!lastPlan) return go('test');
-  const { plan, test } = lastPlan;
-  const label = { low: 'Low', ok: 'Good', high: 'High' };
-  view.innerHTML = `
-    <div><h1>Your plan</h1><p class="sub">${esc(b.name)} · ${fmtDate(test.at)}</p></div>
-    ${plan.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join('')}
-    <div class="chips">${plan.readings.map(r => `
-      <div class="chip ${r.status}"><span class="k">${esc(r.label)}</span><span class="v">${esc(r.value)}</span><span class="s">${label[r.status]}</span></div>`).join('')}
+function volumeSheet() {
+  let shape = draft._shape || (draft.type === 'spa' ? 'rect' : 'rect');
+  const body = () => `${sheetHead('Work out the volume')}
+    ${segHtml('shape', shape, [['rect', 'Rectangle'], ['round', 'Round'], ['oval', 'Oval']])}
+    <div class="group">
+      ${shape === 'round'
+        ? `<div class="row"><label for="v-d">Diameter</label><span class="rv"><input id="v-d" type="number" inputmode="decimal" data-v="d" placeholder="0"><span class="suffix">ft</span></span></div>`
+        : `<div class="row"><label for="v-l">Length</label><span class="rv"><input id="v-l" type="number" inputmode="decimal" data-v="l" placeholder="0"><span class="suffix">ft</span></span></div>
+           <div class="row"><label for="v-w">Width</label><span class="rv"><input id="v-w" type="number" inputmode="decimal" data-v="w" placeholder="0"><span class="suffix">ft</span></span></div>`}
+      <div class="row"><label for="v-s">Water depth, shallow</label><span class="rv"><input id="v-s" type="number" inputmode="decimal" data-v="s" placeholder="0"><span class="suffix">ft</span></span></div>
+      <div class="row"><label for="v-p">Water depth, deep</label><span class="rv"><input id="v-p" type="number" inputmode="decimal" data-v="p" placeholder="0"><span class="suffix">ft</span></span></div>
     </div>
-    <section class="card" aria-label="Steps">
-      ${plan.steps.length ? plan.steps.map((s, i) => `
-        <div class="step">
-          <div class="num">${i + 1}</div>
-          <div>
-            <h3>${esc(s.title)}${s.half ? '<span class="badge">Add in 2 parts</span>' : ''}</h3>
-            ${s.amount ? amountHtml(s) : ''}
-            <p>${esc(s.detail)}</p>
-            ${s.sideEffect ? `<p class="note">${esc(s.sideEffect)}</p>` : ''}
-            ${s.note ? `<p class="note">${esc(s.note)}</p>` : ''}
-          </div>
-        </div>`).join('') : `<div class="allgood"><div class="big" aria-hidden="true">✓</div><h2>Your water is balanced</h2><p class="sub">Nothing to add. Test again in a few days${b.type === 'spa' ? ', or after heavy use' : ''}.</p></div>`}
-    </section>
-    ${plan.steps.length ? `<div class="safety"><strong>Before you add anything</strong>Run the pump. Add one chemical at a time, wait at least 30 minutes between them, and never mix chemicals together in a bucket. Wear gloves and eye protection with acid and shock. Retest before swimming${b.type === 'spa' ? ' or soaking' : ''}.</div>` : ''}
-    <div class="row"><button class="btn secondary" id="again" type="button">Edit readings</button><button class="btn" id="done" type="button">Done</button></div>
-  `;
-  view.querySelector('#again').onclick = () => {
-    // drop the saved entry so an edit replaces it
-    const list = state.tests[b.id] || []; if (list[0] === test) { list.shift(); save(); }
-    go('test');
-  };
-  view.querySelector('#done').onclick = () => { lastPlan = null; go('history'); };
-}
-
-function amountHtml(s) {
-  const km = C.kitchenMeasure(s.amount, s.productKey);
-  return km
-    ? `<div class="amount">${esc(km)}<small>${esc(C.formatAmount(s.amount))} · ${esc(s.product)}</small></div>`
-    : `<div class="amount">${esc(C.formatAmount(s.amount))}<small>${esc(s.product)}</small></div>`;
-}
-
-// ---------- history ----------
-function fmtDate(ts) {
-  const d = new Date(ts);
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-}
-function renderHistory() {
-  const b = active();
-  const all = state.tests[b.id] || [];
-  const list = isPremium() ? all : all.slice(0, FREE_HISTORY);
-  const names = { fc: 'FC', cc: 'CC', br: 'Br', ph: 'pH', ta: 'TA', ch: 'CH', cya: 'CYA', salt: 'Salt' };
-  const t = C.targetsFor(b);
-  const san = b.sanitizer === 'bromine' ? 'br' : 'fc';
-  const sanRange = san === 'br' ? t.br : C.fcTargets(b, Number(all[0]?.cya) || t.cya.target);
-  const series = k => all.slice(0, 20).reverse().filter(x => x[k] !== undefined).map(x => ({ v: x[k] }));
-  const charts = all.length >= 2
-    ? (isPremium()
-      ? `<section class="card charts">${sparkline(series(san), sanRange, san === 'br' ? 'Bromine' : 'Free chlorine')}${sparkline(series('ph'), t.ph, 'pH')}${sparkline(series('ta'), t.ta, 'Alkalinity')}</section>`
-      : `<button class="card lock" id="lockCharts" type="button"><strong>See your trends</strong><span class="sub">Charts of chlorine, pH and alkalinity over time come with Premium.</span></button>`)
-    : '';
-  view.innerHTML = `
-    <div><h1>History</h1><p class="sub">${esc(b.name)} · ${all.length} test${all.length === 1 ? '' : 's'}</p></div>
-    ${charts}
-    <section class="card">
-      ${list.length ? `<div class="hist">${list.map((t, i) => `
-        <button class="item" data-i="${i}" type="button">
-          <span class="when">${fmtDate(t.at)}</span>
-          <span class="vals">${Object.keys(names).filter(k => t[k] !== undefined).map(k => `<span><span class="dot ${t.statuses?.[k] || 'ok'}"></span>${names[k]} ${esc(t[k])}</span>`).join('')}</span>
-        </button>`).join('')}</div>` : `<p class="empty">No tests yet. Your results are saved here each time you get a plan.</p>`}
-    </section>
-    ${all.length > list.length ? `<button class="card lock" id="lockHist" type="button"><strong>${all.length - list.length} older tests</strong><span class="sub">Free keeps your last ${FREE_HISTORY}. Premium keeps them all.</span></button>` : ''}
-    ${list.length ? '' : '<button class="btn" id="first" type="button">Test my water</button>'}
-  `;
-  view.querySelectorAll('.lock').forEach(el => el.onclick = () => showPremium());
-  view.querySelectorAll('.item').forEach(el => el.onclick = () => {
-    const t = list[Number(el.dataset.i)];
-    lastPlan = { test: t, plan: C.makePlan(b, t) };
-    go('plan');
+    <p class="foot">${draft.type === 'spa' ? 'For a hot tub, measure inside the shell and use the water depth with seats counted roughly. The label or manual is more accurate if you have it.' : 'Measure the water, not the deck. One depth is fine if the floor is flat.'}</p>
+    <div class="vol-out" aria-live="polite"><b id="volNum">–</b><span>US gallons</span></div>
+    <button class="btn" id="useVol" type="button" disabled>Use this volume</button>`;
+  sheet(body(), function mount(d) {
+    const wire = () => {
+      d.querySelector('[data-seg="shape"]').addEventListener('click', (e) => {
+        const btn = e.target.closest('button'); if (!btn) return;
+        shape = btn.dataset.v; draft._shape = shape;
+        d.querySelector('.sheet-in').innerHTML = '<div class="grabber" aria-hidden="true"></div>' + body();
+        d.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => d.close()));
+        wire();
+      });
+      let gal = 0;
+      const calc = () => {
+        const g = k => Number(d.querySelector(`[data-v="${k}"]`)?.value) || 0;
+        const avg = (g('s') && g('p')) ? (g('s') + g('p')) / 2 : (g('s') || g('p'));
+        gal = shape === 'round' ? C.volumeRound(g('d'), avg) : shape === 'oval' ? C.volumeOval(g('l'), g('w'), avg) : C.volumeRect(g('l'), g('w'), avg);
+        const r = gal > 0 ? Math.round(gal / (gal < 2000 ? 10 : 50)) * (gal < 2000 ? 10 : 50) : 0;
+        d.querySelector('#volNum').textContent = r ? r.toLocaleString() : '–';
+        d.querySelector('#useVol').disabled = !r;
+        gal = r;
+      };
+      d.querySelectorAll('input[data-v]').forEach(i => i.addEventListener('input', calc));
+      d.querySelector('#useVol').onclick = () => { draft.gallons = gal; d.close(); renderSetup(); };
+    };
+    wire();
   });
-  const f = view.querySelector('#first'); if (f) f.onclick = () => go('test');
 }
 
 // ---------- start ----------
 if (!state.activeId && state.bodies[0]) state.activeId = state.bodies[0].id;
-go(active() ? 'test' : 'setup');
+go(active() ? 'today' : 'onboard');
