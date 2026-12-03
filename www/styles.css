@@ -375,3 +375,43 @@ dialog.sheet::backdrop { background: rgba(4, 18, 24, .45); }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
   main > .nav { animation: none; }
 }
+
+/* ---------- draw-and-measure tool ---------- */
+.shape-tool { display: flex; flex-direction: column; gap: 14px; }
+.st-canvas { border-radius: var(--r-md); overflow: hidden; background: var(--surface); box-shadow: var(--shadow); }
+.st-svg { display: block; width: 100%; aspect-ratio: 4 / 3; touch-action: none; user-select: none; -webkit-user-select: none; }
+.st-grid line { stroke: var(--hair); }
+.st-shape { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: var(--accent); stroke-linejoin: round; }
+.st-edge .hit { fill: none; stroke: transparent; cursor: pointer; }
+.st-edge .selline { fill: none; stroke: var(--low); stroke-linecap: round; }
+.st-edge .lab { cursor: pointer; }
+.st-edge .lab rect { fill: var(--surface); stroke: var(--hair); stroke-width: .3; }
+.st-edge .lab text { fill: var(--ink-2); font-family: var(--text); font-weight: 600; }
+.st-edge.known .lab rect { fill: var(--accent); stroke: none; }
+.st-edge.known .lab text { fill: var(--accent-ink); }
+.st-edge.sel .lab rect { fill: var(--low); stroke: none; }
+.st-edge.sel .lab text { fill: #fff; }
+.st-pt .hit { fill: transparent; cursor: grab; }
+.st-pt .dot { fill: var(--surface); stroke: var(--accent); pointer-events: none; }
+.st-pt.sel .dot { fill: var(--low); stroke: var(--low); }
+.st-photo-pick { display: flex; flex-direction: column; gap: 8px; }
+.st-file { cursor: pointer; }
+.st-edit .st-actions { justify-content: space-between; }
+.st-danger { color: var(--high) !important; }
+.st-range { width: 100%; accent-color: var(--accent); }
+.st-hint { text-align: center; }
+.st-out { text-align: center; }
+.st-out b { font-family: var(--round); font-size: 40px; font-variant-numeric: tabular-nums; display: block; line-height: 1.1; }
+.st-out span { font-size: 14px; color: var(--ink-2); }
+.st-meta { margin: 4px 0 0; text-align: center; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.st-warn { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--low-soft); color: var(--ink); font-size: 14px; line-height: 1.45; }
+.st-need { margin: 0; text-align: center; font-size: 14px; color: var(--ink-2); }
+.st-tpl button { font-size: 13px; }
+.st-cap { margin: 0 0 6px; padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
+.st-cap span { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.st-sides .row { min-height: 46px; }
+.st-sides .row.on { background: color-mix(in srgb, var(--low) 10%, transparent); }
+.st-sides label { display: flex; align-items: center; gap: 10px; }
+.st-sides label small { color: var(--ink-3); font-size: 13px; }
+.st-letter { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: var(--fill-2); font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.st-sides .row.on .st-letter { background: var(--low); color: #fff; }

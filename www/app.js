@@ -1,4 +1,5 @@
 import * as C from './chem.js';
+import { createShapeTool } from './shape.js';
 
 // ---------- storage ----------
 const KEY = 'poolside.v1';
@@ -761,21 +762,25 @@ function targetFields(b) {
 }
 
 function volumeSheet() {
-  let shape = draft._shape || (draft.type === 'spa' ? 'rect' : 'rect');
+  let shape = draft._shape || 'rect';
+  const spa = draft.type === 'spa';
+  const simple = ['rect', 'round', 'oval'].includes(shape);
   const body = () => `${sheetHead('Work out the volume')}
-    ${segHtml('shape', shape, [['rect', 'Rectangle'], ['round', 'Round'], ['oval', 'Oval']])}
-    <div class="group">
+    ${segHtml('shape', shape, [['rect', 'Rectangle'], ['round', 'Round'], ['oval', 'Oval'], ['draw', 'Draw it'], ['photo', 'Photo']])}
+    ${['rect', 'round', 'oval'].includes(shape) ? `<div class="group">
       ${shape === 'round'
         ? `<div class="row"><label for="v-d">Diameter</label><span class="rv"><input id="v-d" type="number" inputmode="decimal" data-v="d" placeholder="0"><span class="suffix">ft</span></span></div>`
         : `<div class="row"><label for="v-l">Length</label><span class="rv"><input id="v-l" type="number" inputmode="decimal" data-v="l" placeholder="0"><span class="suffix">ft</span></span></div>
            <div class="row"><label for="v-w">Width</label><span class="rv"><input id="v-w" type="number" inputmode="decimal" data-v="w" placeholder="0"><span class="suffix">ft</span></span></div>`}
-      <div class="row"><label for="v-s">Water depth, shallow</label><span class="rv"><input id="v-s" type="number" inputmode="decimal" data-v="s" placeholder="0"><span class="suffix">ft</span></span></div>
-      <div class="row"><label for="v-p">Water depth, deep</label><span class="rv"><input id="v-p" type="number" inputmode="decimal" data-v="p" placeholder="0"><span class="suffix">ft</span></span></div>
+      <div class="row"><label for="v-s">${spa ? 'Water depth' : 'Water depth, shallow'}</label><span class="rv"><input id="v-s" type="number" inputmode="decimal" data-v="s" placeholder="0"><span class="suffix">ft</span></span></div>
+      ${spa ? '' : `<div class="row"><label for="v-p">Water depth, deep</label><span class="rv"><input id="v-p" type="number" inputmode="decimal" data-v="p" placeholder="0"><span class="suffix">ft</span></span></div>`}
     </div>
-    <p class="foot">${draft.type === 'spa' ? 'For a hot tub, measure inside the shell and use the water depth with seats counted roughly. The label or manual is more accurate if you have it.' : 'Measure the water, not the deck. One depth is fine if the floor is flat.'}</p>
-    <div class="vol-out" aria-live="polite"><b id="volNum">–</b><span>US gallons</span></div>
+    <p class="foot">${spa ? 'Measure inside the shell. The label or manual is more accurate if you have it.' : 'Measure the water, not the deck. One depth is fine if the floor is flat.'}</p>
+    <div class="vol-out" aria-live="polite"><b id="volNum">–</b><span>US gallons</span></div>`
+    : `<div id="shapeTool"></div>`}
     <button class="btn" id="useVol" type="button" disabled>Use this volume</button>`;
   sheet(body(), function mount(d) {
+    let gal = 0;
     const wire = () => {
       d.querySelector('[data-seg="shape"]').addEventListener('click', (e) => {
         const btn = e.target.closest('button'); if (!btn) return;
@@ -784,18 +789,23 @@ function volumeSheet() {
         d.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => d.close()));
         wire();
       });
-      let gal = 0;
-      const calc = () => {
-        const g = k => Number(d.querySelector(`[data-v="${k}"]`)?.value) || 0;
-        const avg = (g('s') && g('p')) ? (g('s') + g('p')) / 2 : (g('s') || g('p'));
-        gal = shape === 'round' ? C.volumeRound(g('d'), avg) : shape === 'oval' ? C.volumeOval(g('l'), g('w'), avg) : C.volumeRect(g('l'), g('w'), avg);
-        const r = gal > 0 ? Math.round(gal / (gal < 2000 ? 10 : 50)) * (gal < 2000 ? 10 : 50) : 0;
-        d.querySelector('#volNum').textContent = r ? r.toLocaleString() : '–';
-        d.querySelector('#useVol').disabled = !r;
-        gal = r;
-      };
-      d.querySelectorAll('input[data-v]').forEach(i => i.addEventListener('input', calc));
-      d.querySelector('#useVol').onclick = () => { draft.gallons = gal; d.close(); renderSetup(); };
+      const use = d.querySelector('#useVol');
+      use.disabled = true; gal = 0;
+      const host = d.querySelector('#shapeTool');
+      if (host) {
+        createShapeTool(host, { mode: shape === 'photo' ? 'photo' : 'draw', type: draft.type, onChange: (g) => { gal = g || 0; use.disabled = !gal; } });
+      } else {
+        const calc = () => {
+          const g = k => Number(d.querySelector(`[data-v="${k}"]`)?.value) || 0;
+          const avg = (g('s') && g('p')) ? (g('s') + g('p')) / 2 : (g('s') || g('p'));
+          const raw = shape === 'round' ? C.volumeRound(g('d'), avg) : shape === 'oval' ? C.volumeOval(g('l'), g('w'), avg) : C.volumeRect(g('l'), g('w'), avg);
+          const r = raw > 0 ? Math.round(raw / (raw < 2000 ? 10 : 50)) * (raw < 2000 ? 10 : 50) : 0;
+          d.querySelector('#volNum').textContent = r ? r.toLocaleString() : '–';
+          use.disabled = !r; gal = r;
+        };
+        d.querySelectorAll('input[data-v]').forEach(i => i.addEventListener('input', calc));
+      }
+      use.onclick = () => { draft.gallons = gal; d.close(); renderSetup(); };
     };
     wire();
   });
