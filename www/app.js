@@ -127,6 +127,27 @@ function go(s, opts = {}) {
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
 document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+
+// Number boxes: tapping one selects what's in it, so typing replaces the number
+// and backspace clears it. iOS otherwise drops the cursor at the start, where
+// backspace does nothing. A second tap on a focused box leaves the cursor alone.
+function selectAllIn(el) {
+  const len = (el.value || '').length;
+  try { el.setSelectionRange(0, len); } catch (e) { try { el.select(); } catch (e2) { /* ignore */ } }
+}
+document.addEventListener('focusin', (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || el.inputMode !== 'decimal' || !el.value) return;
+  el.dataset.fresh = '1';
+  selectAllIn(el);
+  setTimeout(() => { if (document.activeElement === el) selectAllIn(el); }, 0);
+});
+// iOS moves the cursor on the mouseup that follows focus; keep the selection for that first tap.
+document.addEventListener('mouseup', (e) => {
+  const el = e.target;
+  if (el instanceof HTMLInputElement && el.dataset.fresh) { e.preventDefault(); delete el.dataset.fresh; selectAllIn(el); }
+}, { passive: false });
+document.addEventListener('focusout', (e) => { if (e.target instanceof HTMLInputElement) delete e.target.dataset.fresh; });
 const clone = (b) => b ? { ...b, targets: { ...(b.targets || {}) } } : null;
 
 // ---------- sheets ----------
@@ -398,7 +419,7 @@ function wireReading(b, f) {
   const sec = view.querySelector(`.reading[data-k="${f.k}"]`);
   const input = sec.querySelector('input');
   const s = STRIPS[f.k];
-  const fit = () => { input.style.width = `${Math.max(1.2, (input.value || input.placeholder || '').length * 0.62 + 0.3)}em`; };
+  const fit = () => { input.style.width = `${Math.max(1.4, (input.value || input.placeholder || '').length * 0.62 + 0.6)}em`; };
   fit();
   const refresh = () => {
     const v = testDraft[f.k];

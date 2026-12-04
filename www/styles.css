@@ -195,7 +195,7 @@ h1 { font-family: var(--round); font-size: 34px; line-height: 1.1; font-weight: 
 .stepper:active { background: var(--fill-2); }
 .r-num { display: flex; align-items: baseline; justify-content: center; gap: 6px; border-radius: 12px; padding: 2px 0; cursor: text; }
 .r-num input {
-  all: unset; width: 1.2ch; min-width: 1.2ch; max-width: 5ch; text-align: center; font-family: var(--round); font-size: 40px; font-weight: 700; line-height: 1.1;
+  all: unset; width: 1.2ch; min-width: 1.2ch; max-width: 6.5ch; text-align: center; font-family: var(--round); font-size: 40px; font-weight: 700; line-height: 1.1;
   font-variant-numeric: tabular-nums; color: var(--ink); caret-color: var(--accent);
 }
 .r-num input::placeholder { color: var(--ink-3); opacity: .45; }
