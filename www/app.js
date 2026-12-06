@@ -17,6 +17,29 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = document.getElementById('view');
 const DAY = 86400000;
+
+// ---------- App Store review prompt ----------
+// iOS decides whether the sheet appears (max 3 times a year). We only ask after a good moment.
+const APP_STORE_ID = '6842198514';
+function nativePlugin(name) {
+  const Cap = window.Capacitor;
+  if (!Cap?.isNativePlatform?.()) return null;
+  try { return Cap.registerPlugin?.(name) || Cap.Plugins?.[name] || null; } catch { return null; }
+}
+function askForReview(minWins = 2) {
+  try {
+    const k = 'tubwise.review';
+    const r = JSON.parse(localStorage.getItem(k) || '{}');
+    r.wins = (r.wins || 0) + 1;
+    const due = r.wins >= minWins && (!r.last || Date.now() - r.last > 120 * DAY);
+    if (due) {
+      const p = nativePlugin('InAppReview');
+      if (p?.requestReview) { r.last = Date.now(); setTimeout(() => p.requestReview().catch(() => {}), 900); }
+    }
+    localStorage.setItem(k, JSON.stringify(r));
+  } catch {}
+}
+function openWriteReview() { location.href = `https://apps.apple.com/app/id${APP_STORE_ID}?action=write-review`; }
 const WAIT_MS = 30 * 60000;
 
 function defaults(type = 'spa') {
@@ -42,6 +65,7 @@ const FREE_HISTORY = 10;
 
 // ---------- icons ----------
 const I = {
+  star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.8 2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8Z"/></svg>',
   chevDown: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>',
   chevRight: '<svg class="chev" viewBox="0 0 14 14" aria-hidden="true"><path d="m5 2 5 5-5 5"/></svg>',
@@ -386,6 +410,7 @@ function renderTest() {
     testDraft = {};
     current = { test, plan, from: 'today' };
     go('plan');
+    if (!plan.steps.length) askForReview();
   };
 }
 
@@ -525,7 +550,9 @@ function renderPlan() {
     const i = Number(c.dataset.i);
     if (test.done[i]) delete test.done[i]; else test.done[i] = Date.now();
     save();
+    const finished = current?.plan?.steps?.length && current.plan.steps.every((_, j) => test.done[j]);
     go('plan', { keepScroll: true });
+    if (finished) askForReview();
   }));
 }
 
@@ -770,6 +797,7 @@ function renderSetup() {
       </form>
       <p class="foot">Leave blank for the standard targets. Your numbers are kept inside the safe range.</p></section>`}
 
+    ${!onboard && !b.isNew ? `<section class="sec"><div class="group"><button class="opt-row" type="button" id="rateApp"><span class="ic">${I.star}</span><span><span class="t">Enjoying TubWise?</span><span class="d">Leave a quick rating on the App Store</span></span>${I.chevRight}</button></div></section>` : ''}
     ${!onboard && !b.isNew ? `<button class="btn danger" id="delBody" type="button">Delete ${esc(b.name)}</button>` : ''}
     <p class="foot">TubWise gives guidance based on standard water chemistry. Always read the product label and add one chemical at a time.</p>
 
@@ -781,6 +809,7 @@ function renderSetup() {
   if (!onboard && !b.isNew && isDirty()) view.style.paddingBottom = 'calc(170px + var(--safe-b))'; else view.style.paddingBottom = '';
 
   const sw = view.querySelector('#switch'); if (sw) sw.onclick = switcherSheet;
+  const rate = view.querySelector('#rateApp'); if (rate) rate.onclick = openWriteReview;
   const cancel = view.querySelector('#cancel'); if (cancel) cancel.onclick = () => go('today');
 
   view.querySelectorAll('[data-seg]').forEach(g => g.addEventListener('click', (e) => {
