@@ -244,6 +244,13 @@ function statusSummary(plan) {
   const off = rs.filter(r => r.status !== 'ok');
   return { rs, off };
 }
+function toast(msg) {
+  document.querySelector('.toast')?.remove();
+  const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg;
+  document.body.appendChild(t);
+  requestAnimationFrame(() => t.classList.add('show'));
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 2600);
+}
 function relDays(d) {
   if (d > 1) return `in ${d} days`;
   if (d === 1) return 'tomorrow';
@@ -314,7 +321,14 @@ function renderToday() {
   const sh = view.querySelector('#seeHist'); if (sh) sh.onclick = () => go('history');
   view.querySelector('#goTrouble').onclick = () => { troubleId = null; go('trouble'); };
   const gf = view.querySelector('#goFill'); if (gf) gf.onclick = () => go('fill');
-  const rf = view.querySelector('#refilled'); if (rf) rf.onclick = () => { b.lastRefill = Date.now(); save(); go('today', { keepScroll: true }); };
+  const rf = view.querySelector('#refilled'); if (rf) rf.onclick = () => {
+    b.prevRefill = b.lastRefill || null; b.lastRefill = Date.now(); save(); go('today', { keepScroll: true });
+    toast(`Water change reset. Next one in ${C.waterChangeDays(b.gallons, b.soaksPerWeek)} days.`);
+  };
+  const ur = view.querySelector('#undoRefill'); if (ur) ur.onclick = () => {
+    if (b.prevRefill) b.lastRefill = b.prevRefill; else delete b.lastRefill;
+    delete b.prevRefill; save(); go('today', { keepScroll: true }); toast('Undone');
+  };
 }
 
 function readingRow(r) {
@@ -345,7 +359,9 @@ function careTiles(b, last) {
       tiles.push(`<div class="tile"><span class="k">${I.refill}Water change</span><span class="v ${d < 0 ? 'late' : ''}">${relDays(d)}</span>
         <span class="s">Every ${days} days at ${esc(b.soaksPerWeek)} soaks a week</span>
         <span class="meter"><i class="${d < 0 ? 'late' : ''}" style="width:${Math.round(frac * 100)}%"></i></span>
-        <button class="link" id="refilled" type="button">I refilled it</button></div>`);
+        ${Date.now() - b.lastRefill < DAY && b.prevRefill !== undefined
+          ? `<span class="refilled-done">${I.check}Refilled today</span><button class="link" id="undoRefill" type="button">Undo</button>`
+          : `<button class="link" id="refilled" type="button">I refilled it</button>`}</div>`);
     } else {
       tiles.push(`<div class="tile"><span class="k">${I.refill}Water change</span><span class="v">Every ${days} days</span>
         <span class="s">At ${esc(b.soaksPerWeek)} soaks a week</span><button class="link" id="refilled" type="button" style="margin-top:auto">I refilled it today</button></div>`);
