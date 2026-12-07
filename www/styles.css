@@ -369,6 +369,8 @@ dialog.sheet::backdrop { background: rgba(4, 18, 24, .45); }
 .perks li svg { width: 24px; height: 24px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .price { text-align: center; margin: 0; font-size: 14px; color: var(--ink-2); }
 .price b { color: var(--ink); }
+.foot.legal { text-align: center; font-size: 11.5px; line-height: 1.45; }
+.foot.legal a { color: var(--accent); }
 .vol-out { text-align: center; padding: 6px 0 0; }
 .vol-out b { font-family: var(--round); font-size: 34px; font-variant-numeric: tabular-nums; display: block; }
 .vol-out span { font-size: 14px; color: var(--ink-2); }

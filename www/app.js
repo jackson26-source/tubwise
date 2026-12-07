@@ -59,9 +59,39 @@ function defaults(type = 'spa') {
     targets: {},
   };
 }
-// 1.0 ships free with everything unlocked. The subscription arrives in 1.1.
-const isPremium = () => true;
+// ---------- Premium (App Store subscription, StoreKit 2 via @capgo/native-purchases) ----------
+// Free: one hot tub or pool, the dose calculator, the last 10 tests, all help guides.
+// Premium: more than one tub or pool, every test kept, trend charts.
+const PREMIUM_ID = 'dev.macless.tubwise.premium.yearly';
+const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+const PRIVACY_URL = 'https://appsmack.com/tubwise/privacy.html';
 const FREE_HISTORY = 10;
+const isPremium = () => !!state.premium?.active;
+const store = () => nativePlugin('NativePurchases');
+let premiumProduct = null;
+function activeSub(purchases) {
+  const now = Date.now();
+  return (purchases || []).find(t => t.productIdentifier === PREMIUM_ID && !t.revocationDate
+    && t.isActive !== false && (!t.expirationDate || Date.parse(t.expirationDate) > now)) || null;
+}
+function setPremium(tx) {
+  const was = isPremium();
+  state.premium = tx ? { active: true, until: tx.expirationDate || null, checked: Date.now() } : { active: false, checked: Date.now() };
+  save();
+  return was !== isPremium();
+}
+async function refreshPremium() {
+  const s = store(); if (!s) return false;
+  try { const { purchases } = await s.getPurchases(); return setPremium(activeSub(purchases)); } catch { return false; }
+}
+async function loadPremiumProduct() {
+  const s = store(); if (!s) return null;
+  if (premiumProduct) return premiumProduct;
+  try { const { products } = await s.getProducts({ productIdentifiers: [PREMIUM_ID], productType: 'subs' }); premiumProduct = products?.[0] || null; } catch { premiumProduct = null; }
+  return premiumProduct;
+}
+// Offline: trust the last known state until its expiry date passes.
+if (state.premium?.until && Date.parse(state.premium.until) < Date.now() && !store()) state.premium.active = false;
 
 // ---------- icons ----------
 const I = {
@@ -221,19 +251,45 @@ function premiumSheet(reason) {
     <div class="premium-hero"><h2>TubWise Premium</h2><p>${esc(reason || 'Everything you need to keep the water right all year.')}</p></div>
     <ul class="perks group">
       <li>${I.drop}<span>Hot tub <em>and</em> pool, or as many as you own</span></li>
-      <li>${I.chart}<span>Every test kept, with trend charts</span></li>
-      <li>${I.bell}<span>Reminders to test, shock and change the water</span></li>
-      <li>${I.sync}<span>Sync across your iPhone and iPad</span></li>
+      <li>${I.history}<span>Every test kept, not just the last ${FREE_HISTORY}</span></li>
+      <li>${I.chart}<span>Trend charts for chlorine, pH and alkalinity</span></li>
     </ul>
     <button class="btn" id="pStart" type="button">Start 7-day free trial</button>
-    <p class="price">Then <b>$9.99 a year</b>. Cancel anytime in Settings.</p>
+    <p class="price" id="pPrice">Then <b>$9.99 a year</b>. Cancel anytime in Settings.</p>
     <p class="foot" id="pNote" aria-live="polite" style="text-align:center"></p>
+    <button class="btn plain" id="pRestore" type="button">Restore purchases</button>
+    <p class="foot legal">TubWise Premium is a yearly auto-renewing subscription. The free trial is for new subscribers. Payment is charged to your Apple ID when the trial ends, and the subscription renews each year unless you cancel at least 24 hours before the end of the period. Manage or cancel in Settings &gt; Apple ID &gt; Subscriptions.<br><a href="${TERMS_URL}" target="_blank" rel="noopener">Terms of Use</a> · <a href="${PRIVACY_URL}" target="_blank" rel="noopener">Privacy Policy</a></p>
     <button class="btn plain" type="button" data-close>Not now</button>`, (d) => {
-    d.querySelector('#pStart').onclick = () => {
-      // App Store purchase goes here (RevenueCat). Until then the preview can be unlocked locally.
-      const n = d.querySelector('#pNote');
-      n.innerHTML = 'Purchases open with the App Store release. <button class="link" id="pPreview" type="button">Unlock a preview</button>';
-      n.querySelector('#pPreview').onclick = () => { state.premiumPreview = true; save(); d.close(); go(screen, { keepDraft: true, keepScroll: true }); };
+    const note = d.querySelector('#pNote');
+    const start = d.querySelector('#pStart');
+    const done = () => { d.close(); toast('Premium is on. Thanks for supporting TubWise!'); go(screen, { keepDraft: true, keepScroll: true }); };
+    loadPremiumProduct().then(p => {
+      if (!p) return;
+      const trial = p.introductoryPrice && p.introductoryPrice.price === 0;
+      start.textContent = trial ? 'Start 7-day free trial' : `Subscribe for ${p.priceString} a year`;
+      d.querySelector('#pPrice').innerHTML = trial ? `Then <b>${esc(p.priceString)} a year</b>. Cancel anytime in Settings.` : `<b>${esc(p.priceString)} a year</b>. Cancel anytime in Settings.`;
+    });
+    start.onclick = async () => {
+      const s = store();
+      if (!s) { note.textContent = 'Subscriptions work in the TubWise iPhone app.'; return; }
+      start.disabled = true; note.textContent = '';
+      try {
+        const tx = await s.purchaseProduct({ productIdentifier: PREMIUM_ID, productType: 'subs' });
+        setPremium(activeSub([tx]) || (tx?.productIdentifier === PREMIUM_ID ? tx : null));
+        if (!isPremium()) await refreshPremium();
+        if (isPremium()) done(); else note.textContent = 'The purchase is pending. Premium turns on as soon as Apple confirms it.';
+      } catch (e) {
+        const m = String(e?.message || e || '');
+        note.textContent = /cancel/i.test(m) ? '' : 'The App Store could not finish the purchase. Please try again.';
+      } finally { start.disabled = false; }
+    };
+    d.querySelector('#pRestore').onclick = async () => {
+      const s = store();
+      if (!s) { note.textContent = 'Restore works in the TubWise iPhone app.'; return; }
+      note.textContent = 'Checking the App Store…';
+      try { await s.restorePurchases(); } catch {}
+      await refreshPremium();
+      if (isPremium()) done(); else note.textContent = 'No active TubWise Premium subscription found for this Apple ID.';
     };
   });
 }
@@ -813,6 +869,7 @@ function renderSetup() {
       </form>
       <p class="foot">Leave blank for the standard targets. Your numbers are kept inside the safe range.</p></section>`}
 
+    ${!onboard && !b.isNew ? `<section class="sec"><div class="group"><button class="opt-row" type="button" id="premiumRow"><span class="ic">${I.drop}</span><span><span class="t">TubWise Premium</span><span class="d">${isPremium() ? 'Active. Manage or cancel your subscription' : 'More tubs and pools, every test, trend charts'}</span></span>${I.chevRight}</button></div></section>` : ''}
     ${!onboard && !b.isNew ? `<section class="sec"><div class="group"><button class="opt-row" type="button" id="rateApp"><span class="ic">${I.star}</span><span><span class="t">Enjoying TubWise?</span><span class="d">Leave a quick rating on the App Store</span></span>${I.chevRight}</button></div></section>` : ''}
     ${!onboard && !b.isNew ? `<button class="btn danger" id="delBody" type="button">Delete ${esc(b.name)}</button>` : ''}
     <p class="foot">TubWise gives guidance based on standard water chemistry. Always read the product label and add one chemical at a time.</p>
@@ -826,6 +883,12 @@ function renderSetup() {
 
   const sw = view.querySelector('#switch'); if (sw) sw.onclick = switcherSheet;
   const rate = view.querySelector('#rateApp'); if (rate) rate.onclick = openWriteReview;
+  const prem = view.querySelector('#premiumRow');
+  if (prem) prem.onclick = () => {
+    if (!isPremium()) { premiumSheet(); return; }
+    const s = store(); if (s?.manageSubscriptions) s.manageSubscriptions().catch(() => { location.href = 'https://apps.apple.com/account/subscriptions'; });
+    else location.href = 'https://apps.apple.com/account/subscriptions';
+  };
   const cancel = view.querySelector('#cancel'); if (cancel) cancel.onclick = () => go('today');
 
   view.querySelectorAll('[data-seg]').forEach(g => g.addEventListener('click', (e) => {
@@ -998,3 +1061,7 @@ function volumeSheet() {
 // ---------- start ----------
 if (!state.activeId && state.bodies[0]) state.activeId = state.bodies[0].id;
 go(active() ? 'today' : 'onboard');
+// Check the subscription on launch and whenever the app comes back to the front.
+const recheck = () => refreshPremium().then(changed => { if (changed && screen !== 'onboard') go(screen, { keepDraft: true, keepScroll: true }); });
+recheck();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') recheck(); });
