@@ -32,13 +32,22 @@ app_target.build_configurations.each do |config|
   s['CURRENT_PROJECT_VERSION'] = BUILD_NUMBER
   s['MARKETING_VERSION'] = APP_VERSION
   s['TARGETED_DEVICE_FAMILY'] = '1' # iPhone only: no iPad screenshots needed
+  s['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0' # StoreKit 2 subscriptions plugin needs iOS 15
 end
+project.build_configurations.each { |c| c.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0' }
 
 project.root_object.attributes['TargetAttributes'] ||= {}
 project.root_object.attributes['TargetAttributes'][app_target.uuid] ||= {}
 project.root_object.attributes['TargetAttributes'][app_target.uuid]['ProvisioningStyle'] = 'Manual'
 project.root_object.attributes['TargetAttributes'][app_target.uuid]['DevelopmentTeam'] = APPLE_TEAM_ID
 project.save
+
+# The subscriptions plugin (StoreKit 2) needs iOS 15, so raise the CocoaPods platform too.
+podfile_path = File.join(ROOT, 'ios/App/Podfile')
+if File.exist?(podfile_path)
+  podfile = File.read(podfile_path).sub(/platform :ios, '[\d.]+'/, "platform :ios, '15.0'")
+  File.write(podfile_path, podfile)
+end
 
 info_plist_path = File.join(ROOT, 'ios/App/App/Info.plist')
 plist = Xcodeproj::Plist.read_from_path(info_plist_path)
