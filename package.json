@@ -1,6 +1,6 @@
 {
   "name": "tubwise",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "@capacitor/core": "^7.0.0",
     "@capacitor/ios": "^7.0.0",
     "@capacitor/android": "^7.0.0",
-    "@capacitor-community/in-app-review": "^7.1.0"
+    "@capacitor-community/in-app-review": "^7.1.0",
+    "@capgo/native-purchases": "7.19.3"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.0.0"
