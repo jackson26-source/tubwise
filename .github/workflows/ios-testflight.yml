@@ -64,7 +64,13 @@ jobs:
 
       - name: Add + sync the iOS platform
         run: |
-          npx cap add ios
+          # cap add runs pod install with the template's iOS 14 platform, which the
+          # StoreKit 2 subscriptions plugin rejects. Let that pod install fail, raise
+          # the Podfile platform to iOS 15, then sync (which runs pod install again).
+          npx cap add ios || echo "cap add: pod install failed as expected, fixing Podfile platform"
+          test -f ios/App/App.xcodeproj/project.pbxproj
+          sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '15.0'/" ios/App/Podfile
+          grep -n "platform :ios" ios/App/Podfile
           npx cap sync ios
 
       - name: Apply app icon
